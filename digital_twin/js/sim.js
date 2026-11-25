@@ -7,10 +7,9 @@
  *   Six bilik (family units) along one building. Each bilik is a self-contained
  *   dwelling of three rooms: dapur at the back, then bilik tidur and ruang.
  *
- *   The ruai and the tanju are COMMUNAL. They are not divided per family: the
- *   ruai is one undivided covered corridor running the full 36 m of the
- *   building, and the tanju one open drying platform. They are segmented
- *   internally only so fire can travel along them, and those segments carry a
+ *   The ruai is COMMUNAL. It is not divided per family: it is one undivided
+ *   covered corridor running the full 36 m of the building. It is segmented
+ *   internally only so fire can travel along it, and those segments carry a
  *   high edge weight because there is no wall between them. That corridor is
  *   what turns a one-family fire into a whole-longhouse fire.
  */
@@ -24,23 +23,28 @@ var FB = FB || {};
   var BILIK_W = 6.0;          // metres across the building
   var BILIK_D = 11.0;         // metres deep (dapur + living rooms)
   var RUAI_D  = 5.0;
-  var TANJU_D = 4.0;
 
   var AMBIENT  = 28;
   var IGNITE_T = 250;
   var SMOKE_TH = 38;
   var TEMP_TH  = 57;
   var ALERT_LAG = 2;
+  var GAS_LAG   = 60;       // fire reaches the ruai -> built-up gas ignites (keep equal to GAS_LAG_S in engine/fire.py)
   var PUMP_LAG  = 9;
+  /* After the ruai gas ignites, the front rooms of each other bilik catch at
+     once, but the fire takes BACK_LAG_MIN..MAX seconds to reach the dapur at
+     the back: the unit nearest the origin takes the least, the farthest the
+     most (keep equal to BACK_LAG_*_S in engine/fire.py) */
+  var BACK_LAG_MIN = 30;
+  var BACK_LAG_MAX = 40;
   var HORIZON   = 600;
 
   var SPREAD_K = 0.0075;
   var COOL_K   = 0.0065;
 
   var TOTAL_W = BILIK_COUNT * BILIK_W;              // 36 m
-  var TOTAL_H = BILIK_D + RUAI_D + TANJU_D;         // 20 m
+  var TOTAL_H = BILIK_D + RUAI_D;                   // 16 m
   var RUAI_Y  = BILIK_D;
-  var TANJU_Y = BILIK_D + RUAI_D;
 
   /* Room templates inside one bilik, in local metres. */
   var BILIK_ROOMS = [
@@ -50,31 +54,23 @@ var FB = FB || {};
   ];
 
   var RUAI_FUEL = 0.72, RUAI_COUPLE = 1.35;
-  var TANJU_FUEL = 0.30, TANJU_COUPLE = 0.55;
 
   /* Edge weight multipliers. An open space conducts far better than a wall. */
   var EDGE = {
     wall: 1.00,       // shared party or partition wall
     door: 1.25,       // doorway between rooms
-    open: 2.40,       // no division at all, e.g. along the ruai
-    eaves: 0.70       // ruai out to the open tanju
+    open: 2.40        // no division at all, e.g. along the ruai
   };
 
-  var FIRE = {
-    A: { label: "Timber / ordinary combustible", cls: "Class A",
-         growth: 1.00, peak: 780, water: 0.85, tone: "ok",
-         note: "Water is the correct agent. Cooling and soaking the fuel works as the prototype assumes." },
-    K: { label: "Cooking oil", cls: "Class K / F",
-         growth: 1.55, peak: 950, water: -0.65, tone: "danger",
-         note: "Water sinks under burning oil, flashes to steam and ejects the oil — a boilover. The pump makes this fire worse." },
-    C: { label: "Electrical", cls: "Class C / E",
-         growth: 0.80, peak: 700, water: 0.05, tone: "danger",
-         note: "Water conducts. Negligible suppression and a live electrocution hazard." }
-  };
+  /* One fire model for every scenario. The fire station attacks a longhouse
+     fire the same way whatever started it, so the simulation no longer
+     distinguishes fire classes: timber-frame growth, peak and water response
+     apply throughout. */
+  var FIRE = { growth: 1.00, peak: 780, water: 0.85 };
 
   var NOZ = {
     direct: { label: "Direct spray", onSource: 1.00, onNeighbour: 0.15,
-      note: "All water on the seat of the fire. Fastest knockdown when the agent suits the class." },
+      note: "All water on the seat of the fire. Fastest knockdown." },
     perimeter: { label: "Perimeter containment", onSource: 0.45, onNeighbour: 0.80,
       note: "Client guidance: wet the sides to stop spread rather than attacking the seat." }
   };
@@ -85,9 +81,9 @@ var FB = FB || {};
   /* A layout says how many bilik there are and which database room id sits in
      each slot. Slot -> { roomId, name } or null for a slot with no sensor.
        { source, bilik: [{ number, short, rooms: {dapur, tidur, ruang} }],
-         ruai: {roomId, name} | null, tanju: {roomId, name} | null }
+         ruai: {roomId, name} | null }
      The default layout is the six-bilik model the simulation was built on,
-     with room ids 1-18 for the bilik, 19 for the ruai and 20 for the tanju. */
+     with room ids 1-18 for the bilik and 19 for the ruai. */
   function defaultLayout() {
     var bilik = [], n = 1, k, r;
     for (k = 0; k < BILIK_COUNT; k++) {
@@ -99,7 +95,7 @@ var FB = FB || {};
     }
     return {
       source: "default", bilik: bilik,
-      ruai: { roomId: 19, name: null }, tanju: { roomId: 20, name: null }
+      ruai: { roomId: 19, name: null }
     };
   }
 
@@ -107,7 +103,7 @@ var FB = FB || {};
 
   /* ------------------------------------------------------------- places */
   /* A "place" is what the user selects and the 2D plan draws: one bilik, or
-     the whole ruai, or the whole tanju. */
+     the whole ruai. */
   function buildPlaces(layout) {
     var places = [], k, total = layoutWidth(layout);
     var live = layout.source === "database";
@@ -124,12 +120,6 @@ var FB = FB || {};
       sub: "Shared covered corridor",
       x: 0, y: RUAI_Y, w: total, h: RUAI_D
     });
-    if (!live || layout.tanju) places.push({
-      id: "tanju", kind: "tanju", index: -1,
-      label: "Tanju", short: "Tanju",
-      sub: "Open drying platform",
-      x: 0, y: TANJU_Y, w: total, h: TANJU_D
-    });
     return places;
   }
 
@@ -141,14 +131,15 @@ var FB = FB || {};
       fuelMax: o.fuel, fuel: o.fuel, couple: o.couple, sensors: o.sensors,
       bilik: o.bilik, roomId: o.roomId == null ? null : o.roomId,
       unmonitored: !o.sensors,
-      temp: AMBIENT, smoke: 0, co: 0, state: "safe", supp: 0, nb: []
+      temp: AMBIENT, smoke: 0, co: 0, state: "safe", supp: 0, nb: [],
+      holdUntil: -1     // a back room waiting for the gas fire to reach it
     };
   }
 
   function buildCells(layout) {
     var cells = [], byId = {}, k, r, t, count = layout.bilik.length;
     /* a database layout draws only the rooms that exist; the default plan
-       always has all three rooms and both communal areas */
+       always has all three rooms and the ruai */
     var live = layout.source === "database";
 
     for (k = 0; k < count; k++) {
@@ -177,16 +168,6 @@ var FB = FB || {};
       });
       cells.push(ru); byId[ru.id] = ru;
     }
-    for (k = 0; k < count && (!live || layout.tanju); k++) {
-      var ta = makeCell({
-        id: "tanju-" + k, place: "tanju", kind: "tanju",
-        label: "Tanju", name: "Tanju · bay " + (k + 1),
-        x: k * BILIK_W, y: TANJU_Y, w: BILIK_W, h: TANJU_D,
-        fuel: TANJU_FUEL, couple: TANJU_COUPLE, bilik: k,
-        sensors: !!layout.tanju, roomId: layout.tanju ? layout.tanju.roomId : null
-      });
-      cells.push(ta); byId[ta.id] = ta;
-    }
 
     /* explicit adjacency, each edge carrying its own weight */
     function link(a, b, weight) {
@@ -206,17 +187,11 @@ var FB = FB || {};
       link("b" + k + "-ruang", "ruai-" + k, EDGE.door);
       link("b" + k + "-tidur", "ruai-" + k, EDGE.wall);
 
-      /* party walls to the next bilik along */
-      if (k + 1 < count) {
-        link("b" + k + "-dapur", "b" + (k + 1) + "-dapur", EDGE.wall);
-        link("b" + k + "-ruang", "b" + (k + 1) + "-tidur", EDGE.wall);
-      }
+      /* No links between neighbouring bilik. A fire does not burn through
+         the party wall; it leaves its unit through the ruai (see gasFlash). */
 
       /* the ruai is undivided, so its bays conduct freely */
       if (k + 1 < count) link("ruai-" + k, "ruai-" + (k + 1), EDGE.open);
-      if (k + 1 < count) link("tanju-" + k, "tanju-" + (k + 1), EDGE.open);
-
-      link("ruai-" + k, "tanju-" + k, EDGE.eaves);
     }
 
     return cells;
@@ -233,17 +208,26 @@ var FB = FB || {};
     this.alertT = -1;
     this.pumpT = -1;
     this.pumpOn = false;
-    this.boil = false;
-    this.shock = false;
     this.events = [];
     this.series = [];
-    if (cfg.ignition === "ruai" || cfg.ignition === "tanju") {
-      /* a communal area is one space: the whole of it catches */
-      var area = this.cellsOfPlace(cfg.ignition);
+    /* the bilik the fire started in, or -1 for a ruai ignition */
+    this.originBilik = -1;
+    this.ruaiT = -1;                // when fire broke into the ruai, -1 = not yet
+    this.gasT = -1;                 // when the ruai gas ignited, -1 = not yet
+    if (cfg.ignition === "ruai") {
+      /* the ruai is one space: the whole of it catches, and gas starts
+         building up straight away */
+      var area = this.cellsOfPlace("ruai");
+      this.ruaiT = 0;
       for (var k = 0; k < area.length; k++) this.ignite(area[k], true, true);
-      this.log("red", "Ignition — " + area[0].label + " (whole area)");
+      if (area.length) {
+        this.log("red", "Ignition — " + area[0].label + " (whole area)");
+        this.log("amber", "Combustible gas building up in the ruai");
+      }
     } else if (this.cells.length) {
-      this.ignite(this.cellAt(cfg.ignition), true);
+      var origin = this.cellAt(cfg.ignition);
+      this.originBilik = origin.bilik;
+      this.ignite(origin, true);
     }
   }
 
@@ -283,7 +267,7 @@ var FB = FB || {};
 
   Sim.prototype.log = function (tone, text) {
     this.events.push({ t: this.t, tone: tone, text: text });
-    if (this.events.length > 60) this.events.shift();
+    if (this.events.length > 200) this.events.shift();
   };
 
   Sim.prototype.ignite = function (c, first, quiet) {
@@ -291,10 +275,55 @@ var FB = FB || {};
     c.state = "burning";
     c.temp = Math.max(c.temp, 320);
     if (!quiet) this.log("red", (first ? "Ignition — " : "Fire spread to ") + c.name);
+    if (c.kind === "ruai" && this.ruaiT < 0) {
+      this.ruaiT = this.t;
+      this.log("amber", "Fire broke into the ruai — combustible gas building up");
+    }
+  };
+
+  /* Seconds after the gas ignition before the fire reaches the back of
+     bilik k: BACK_LAG_MIN for the unit nearest the origin, rising to
+     BACK_LAG_MAX for the farthest. A ruai fire is equally close to every unit,
+     so they all take the midpoint. */
+  Sim.prototype.backLag = function (k) {
+    if (this.originBilik < 0) return (BACK_LAG_MIN + BACK_LAG_MAX) / 2;
+    var o = this.originBilik, n = this.layout.bilik.length;
+    var far = Math.max(o, n - 1 - o), d = Math.abs(k - o);
+    if (far <= 1) return BACK_LAG_MIN;
+    return BACK_LAG_MIN + (BACK_LAG_MAX - BACK_LAG_MIN) * (d - 1) / (far - 1);
+  };
+
+  /* A burning bilik fills the ruai with unburnt combustible gas. GAS_LAG
+     seconds after the fire itself breaks into the ruai that gas ignites: flame
+     runs the full length of the corridor and into the front rooms (ruang,
+     bilik tidur) of every other bilik at once. The dapur at the back of each
+     follows backLag() seconds later. A fire that starts in the ruai builds up
+     gas the same way, from t = 0, and then does the same to every bilik.
+     Until the gas ignites no other bilik can catch (see the sealed check in
+     step). */
+  Sim.prototype.gasFlash = function () {
+    var i, c, hit = {};
+    this.gasT = this.t;
+    for (i = 0; i < this.cells.length; i++) {
+      c = this.cells[i];
+      if (c.place.indexOf("bilik-") === 0 && c.bilik !== this.originBilik &&
+          c.kind === "dapur") {
+        if (c.state === "safe") c.holdUntil = this.t + this.backLag(c.bilik);
+      } else if (c.kind === "ruai" ||
+          (c.place.indexOf("bilik-") === 0 && c.bilik !== this.originBilik)) {
+        if (c.state === "safe" && c.fuel > 0 && c.kind !== "ruai") hit[c.bilik] = 1;
+        this.ignite(c, false, true);
+      }
+    }
+    var units = Object.keys(hit).map(function (k) {
+      return this.layout.bilik[k].short;
+    }, this);
+    this.log("red", "Combustible gas in the ruai ignited — fire flashed along the ruai" +
+             (units.length ? " into the front rooms of " + units.join(", ") : ""));
   };
 
   Sim.prototype.step = function (dt) {
-    var f = FIRE[this.cfg.fire],
+    var f = FIRE,
         nz = NOZ[this.cfg.nozzle],
         wd = WIND[this.cfg.wind],
         cells = this.cells, i, j, c, e;
@@ -313,30 +342,22 @@ var FB = FB || {};
         for (j = 0; j < tgt.nb.length; j++) {
           tgt.nb[j].c.supp = f.water * nz.onNeighbour;
         }
-        if (f.water < 0 && !this.boil) {
-          this.boil = true;
-          this.log("red", "BOILOVER — water on burning oil ejected fuel and spread the fire");
-          for (j = 0; j < tgt.nb.length; j++) {
-            if (Math.random() < 0.75) this.ignite(tgt.nb[j].c);
-          }
-        }
-        if (this.cfg.fire === "C" && !this.shock) {
-          this.shock = true;
-          this.log("red", "HAZARD — water onto a live electrical fire: shock risk");
-        }
       }
     }
 
     var gains = new Float32Array(cells.length), idx = {};
     for (i = 0; i < cells.length; i++) idx[cells[i].id] = i;
+    /* other bilik only catch from the ruai gas ignition, never one by one */
+    var sealed = this.gasT < 0;
     for (i = 0; i < cells.length; i++) {
       c = cells[i];
       if (c.state !== "burning") continue;
-      var boost = (f.water < 0 && c.supp < 0) ? 1.9 : 1.0;
       for (j = 0; j < c.nb.length; j++) {
         e = c.nb[j];
         if (e.c.state !== "safe") continue;
-        var k = c.couple * e.c.couple * e.k * SPREAD_K * wd.mult * boost;
+        if (sealed && e.c.place.indexOf("bilik-") === 0 && e.c.bilik !== this.originBilik) continue;
+        if (e.c.holdUntil >= 0) continue;     // back room: reached on schedule
+        var k = c.couple * e.c.couple * e.k * SPREAD_K * wd.mult;
         if (wd.dir === 1 && e.c.x > c.x) k *= 1.45;
         gains[idx[e.c.id]] += (c.temp - e.c.temp) * k * (1 - Math.max(0, e.c.supp) * 0.85) * dt;
       }
@@ -349,7 +370,7 @@ var FB = FB || {};
 
       if (c.state === "burning") {
         var sup = c.supp;
-        var bm = sup > 0 ? (1 - sup * 0.92) : (1 + Math.abs(sup) * 1.3);
+        var bm = sup > 0 ? (1 - sup * 0.92) : 1;
         var peak = f.peak * (0.55 + c.fuelMax * 0.45);
         c.temp += (peak - c.temp) * 0.085 * f.growth * bm * dt;
         if (sup > 0) c.temp -= sup * 42 * dt;
@@ -370,11 +391,21 @@ var FB = FB || {};
         }
         c.smoke = Math.min(100, Math.max(0, c.smoke + bleed * dt - 1.1 * dt));
         c.co = Math.max(0, c.co - 1.6 * dt);
-        if (c.state === "safe" && c.temp > IGNITE_T && c.fuel > 0) this.ignite(c);
+        if (c.state === "safe" && c.temp > IGNITE_T && c.fuel > 0 && c.holdUntil < 0) this.ignite(c);
       }
       if (c.temp < AMBIENT) c.temp = AMBIENT;
     }
 
+    /* the gas fire reaches the back of each bilik on its own schedule */
+    for (i = 0; i < cells.length; i++) {
+      c = cells[i];
+      if (c.holdUntil >= 0 && this.t >= c.holdUntil) {
+        c.holdUntil = -1;
+        this.ignite(c);
+      }
+    }
+
+    if (this.ruaiT >= 0 && this.gasT < 0 && this.t >= this.ruaiT + GAS_LAG) this.gasFlash();
     if (this.cfg.system) this._detect();
     this.t += dt;
   };
@@ -388,7 +419,7 @@ var FB = FB || {};
         if (c.state === "burning" || c.smoke > SMOKE_TH || c.temp > TEMP_TH) {
           this.detectT = this.t;
           this.log("amber", "Sensors tripped in " +
-                   ((c.kind === "ruai" || c.kind === "tanju") ? c.label : c.name) + " — smoke " +
+                   (c.kind === "ruai" ? c.label : c.name) + " — smoke " +
                    Math.round(c.smoke) + "%, " + Math.round(c.temp) + "°C");
           break;
         }
@@ -434,7 +465,7 @@ var FB = FB || {};
 
   function baseline(cfg) {
     var b = new Sim({
-      ignition: cfg.ignition, fire: cfg.fire,
+      ignition: cfg.ignition,
       nozzle: cfg.nozzle, wind: cfg.wind, system: false
     });
     var out = [], dt = 0.5, t;
@@ -448,15 +479,15 @@ var FB = FB || {};
   /* ------------------------------------------------------------ exports */
   FB.config = {
     BILIK_COUNT: BILIK_COUNT, BILIK_W: BILIK_W, BILIK_D: BILIK_D,
-    RUAI_D: RUAI_D, TANJU_D: TANJU_D, RUAI_Y: RUAI_Y, TANJU_Y: TANJU_Y,
+    RUAI_D: RUAI_D, RUAI_Y: RUAI_Y,
     BILIK_ROOMS: BILIK_ROOMS,
     AMBIENT: AMBIENT, IGNITE_T: IGNITE_T,
     SMOKE_TH: SMOKE_TH, TEMP_TH: TEMP_TH,
-    ALERT_LAG: ALERT_LAG, PUMP_LAG: PUMP_LAG, HORIZON: HORIZON,
+    ALERT_LAG: ALERT_LAG, PUMP_LAG: PUMP_LAG, GAS_LAG: GAS_LAG, HORIZON: HORIZON,
+    BACK_LAG_MIN: BACK_LAG_MIN, BACK_LAG_MAX: BACK_LAG_MAX,
     SPREAD_K: SPREAD_K, COOL_K: COOL_K,
     TOTAL_W: TOTAL_W, TOTAL_H: TOTAL_H, EDGE: EDGE
   };
-  FB.FIRE = FIRE;
   FB.NOZ = NOZ;
   FB.WIND = WIND;
   FB.buildCells = buildCells;

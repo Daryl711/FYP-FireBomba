@@ -10,8 +10,7 @@
  *
  * Mapping: the room id in the topic is the database room_id, and each cell of
  * the active layout (see layout.js / sim.js) carries the room_id it shows. The
- * ruai and tanju are single communal spaces, so one reading covers every bay
- * of that place.
+ * ruai is a single communal space, so one reading covers every bay of it.
  *
  * For the cloud source set the backend address in layout.js (or ?api=...).
  * For the Pi source set BROKER_URL below, or open the page with

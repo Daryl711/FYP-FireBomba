@@ -49,23 +49,22 @@ CELL_TO_ROOM = {
     "b3-dapur": 10, "b3-tidur": 11, "b3-ruang": 12,
     "b4-dapur": 13, "b4-tidur": 14, "b4-ruang": 15,
     "b5-dapur": 16, "b5-tidur": 17, "b5-ruang": 18,
-    # communal areas: one room id each, covering the whole space.
-    # 19 and 20 are placeholders; set them to the real Rooms table ids.
+    # the communal ruai: one room id covering the whole space.
+    # 19 is a placeholder; set it to the real Rooms table id.
     "ruai": 19,
-    "tanju": 20,
 }
 
 
 def sensor_units(house):
     """Yield (key, reading) for every thing that reports as one sensor.
 
-    Each bilik room reports on its own. The ruai and tanju are single communal
-    spaces, so each reports once, with the worst reading across its bays.
+    Each bilik room reports on its own. The ruai is a single communal
+    space, so it reports once, with the worst reading across its bays.
     """
     for cell in house.cells:
         if cell.has_sensors and cell.place.startswith("bilik-"):
             yield cell.id, cell
-    for place in ("ruai", "tanju"):
+    for place in ("ruai",):
         cells = house.cells_of_place(place)
         if not cells:
             continue
@@ -173,8 +172,7 @@ def main(argv=None):
 
     mode = "PUBLISHING" if live else "DRY RUN"
     print(f"\n  FireBomba twin bridge  [{mode}]  run_id={run_id}")
-    print(f"  Scenario: {scenario.name}  ({scenario.fire_class}, "
-          f"{scenario.nozzle})\n")
+    print(f"  Scenario: {scenario.name}  ({scenario.nozzle})\n")
 
     next_pub = 0.0
     sent_alerts = set()

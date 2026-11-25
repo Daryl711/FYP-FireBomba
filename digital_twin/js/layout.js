@@ -3,8 +3,9 @@
  * GET <API_URL>/api/twin/layout returns the bilik and rooms tables (ids, names
  * and grouping only). Each bilik is drawn with three slots (dapur, bilik tidur,
  * ruang): a database room fills the slot its name suggests, and a slot with no
- * room is drawn as "no sensor". The RUAI and TANJU rows feed the two communal
- * spaces. The result has the shape sim.js's defaultLayout() describes.
+ * room is drawn as "no sensor". The RUAI row feeds the communal ruai; any
+ * TANJU row is ignored, as the twin does not model the tanju. The result has
+ * the shape sim.js's defaultLayout() describes.
  *
  * Set the backend address in API_URL below, or open the page with
  * ?api=http://<host>:3000 to override it for one session.
@@ -41,7 +42,7 @@ var FB = FB || {};
     var bilikRows = (data && data.bilik) || [], rooms = (data && data.rooms) || [];
     if (!bilikRows.length) throw new Error("no bilik in the database");
 
-    var warnings = [], ruai = null, tanju = null;
+    var warnings = [], ruai = null;
     var bilik = bilikRows.slice().sort(function (a, b) { return a.bilikId - b.bilikId; })
       .map(function (b, i) {
         var mine = rooms.filter(function (r) {
@@ -70,7 +71,6 @@ var FB = FB || {};
 
     rooms.slice().sort(byId).forEach(function (r) {
       if (r.spaceType === "RUAI" && !ruai) ruai = { roomId: r.roomId, name: r.name };
-      if (r.spaceType === "TANJU" && !tanju) tanju = { roomId: r.roomId, name: r.name };
     });
 
     var ids = [];
@@ -78,9 +78,8 @@ var FB = FB || {};
       SLOTS.forEach(function (k) { if (b.rooms[k]) ids.push(b.rooms[k].roomId); });
     });
     if (ruai) ids.push(ruai.roomId);
-    if (tanju) ids.push(tanju.roomId);
 
-    return { source: "database", bilik: bilik, ruai: ruai, tanju: tanju, roomIds: ids, warnings: warnings };
+    return { source: "database", bilik: bilik, ruai: ruai, roomIds: ids, warnings: warnings };
   }
 
   /* Resolves with a layout, rejects with an Error. */
