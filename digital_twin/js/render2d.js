@@ -1,6 +1,6 @@
 /* render2d.js — detailed floor plan of ONE place at a time.
  *
- * The user picks a place (a bilik, the ruai, or the tanju) and the canvas
+ * The user picks a place (a bilik or the ruai) and the canvas
  * draws just that, large enough to show walls, doors, windows and fixtures the
  * way an apartment plan does.
  *
@@ -48,7 +48,7 @@ var FB = FB || {};
     if (c.state === "suppressed") return "#17403A";
     var t = Math.max(0, Math.min(1, (c.temp - cfg.AMBIENT) / (900 - cfg.AMBIENT)));
     if (t < 0.02) {
-      return c.kind === "tanju" ? "#231E19" : (c.kind === "ruai" ? "#272019" : "#2C261E");
+      return c.kind === "ruai" ? "#272019" : "#2C261E";
     }
     var stops = [[44, 38, 30], [120, 52, 22], [200, 80, 20], [235, 120, 24], [252, 186, 70]];
     var p = t * (stops.length - 1),
@@ -91,7 +91,7 @@ var FB = FB || {};
     }
   }
 
-  /* A communal place (ruai, tanju) is one continuous floor. The cells underneath
+  /* A communal place (the ruai) is one continuous floor. The cells underneath
      still carry the heat, so their colours are blended along the length. */
   function drawCommunalFloor(cells, place, lw) {
     var cs = cells.slice().sort(function (a, b) { return a.x - b.x; });
@@ -130,21 +130,14 @@ var FB = FB || {};
     ctx.restore();
   }
 
-  /* One bench along the whole ruai, or one set of drying rails across the tanju. */
+  /* One bench along the whole ruai. */
   function communalFixtures(place, lw) {
     ctx.save();
     ctx.strokeStyle = FIX_S;
     ctx.fillStyle = FIX_F;
     ctx.lineWidth = lw(1.4);
-    if (place.kind === "ruai") {
-      ctx.fillRect(place.x + 0.4, place.y + 0.45, place.w - 0.8, 0.62);
-      ctx.strokeRect(place.x + 0.4, place.y + 0.45, place.w - 0.8, 0.62);
-    } else {
-      for (var d = 0; d < 3; d++) {
-        var ry = place.y + 0.9 + d * 0.9;
-        ctx.beginPath(); ctx.moveTo(place.x + 0.4, ry); ctx.lineTo(place.x + place.w - 0.4, ry); ctx.stroke();
-      }
-    }
+    ctx.fillRect(place.x + 0.4, place.y + 0.45, place.w - 0.8, 0.62);
+    ctx.strokeRect(place.x + 0.4, place.y + 0.45, place.w - 0.8, 0.62);
     ctx.restore();
   }
 
@@ -330,26 +323,12 @@ var FB = FB || {};
     wallVGap(0, y0, y1, []);
     wallVGap(cfg.TOTAL_W, y0, y1, []);
 
-    /* the ruai is open to the tanju: posts, no wall */
+    /* the outer side of the ruai: posts, no wall */
     ctx.fillStyle = "#1B1612";
     for (var q = 0; q <= cfg.BILIK_COUNT; q++) {
       ctx.beginPath(); ctx.arc(q * cfg.BILIK_W, y1, 0.22, 0, 6.2832); ctx.fill();
     }
     gaps.forEach(function (g) { door(g[0], y0, 1.2, "h", 1); });
-  }
-
-  function drawTanjuShell(place, lw) {
-    var cfg = FB.config;
-    ctx.save();
-    ctx.setLineDash([0.55, 0.4]);
-    ctx.strokeStyle = "rgba(130,116,106,0.65)";
-    ctx.lineWidth = lw(2);
-    ctx.strokeRect(0, place.y, cfg.TOTAL_W, place.h);
-    ctx.restore();
-    ctx.fillStyle = "#1B1612";
-    for (var q = 0; q <= cfg.BILIK_COUNT; q++) {
-      ctx.beginPath(); ctx.arc(q * cfg.BILIK_W, place.y, 0.22, 0, 6.2832); ctx.fill();
-    }
   }
 
   /* ---------------------------------------------------- screen overlays */
@@ -474,8 +453,8 @@ var FB = FB || {};
     var x0 = (L.W - totalW) / 2;
     var y0 = L.H - h - 36;
 
-    /* bilik get equal share, ruai and tanju get a wider band each */
-    var units = FB.config.BILIK_COUNT + 4;
+    /* bilik get equal share, the ruai gets a wider band */
+    var units = places.reduce(function (n, p) { return n + (p.kind === "bilik" ? 1 : 2); }, 0);
     var unitW = (totalW - gap * (places.length - 1)) / units;
 
     ctx.save();
@@ -566,8 +545,7 @@ var FB = FB || {};
       if (cells.length === cfg0().BILIK_ROOMS.length) drawBilikShell(place, lw);
       else drawRoomShells(cells);
     }
-    else if (place.kind === "ruai") drawRuaiShell(place, lw);
-    else drawTanjuShell(place, lw);
+    else drawRuaiShell(place, lw);
 
     /* suppression spray */
     if (sim.pumpOn) {
@@ -599,7 +577,8 @@ var FB = FB || {};
     ctx.restore();
 
     roomLabels(cells, L, place, sim);
-    sensorMarks(cells, L, sim.t, place);
+    /* the no-system page models a longhouse with nothing installed */
+    if (!sim.cfg.noSensors) sensorMarks(cells, L, sim.t, place);
     titleBlock(place, sim, L);
     scaleBar(place, L);
     overviewStrip(sim, L, placeId);
