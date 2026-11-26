@@ -1,4 +1,5 @@
 import React from 'react';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AppNavigator from './src/navigation/AppNavigator';
 import { AppProvider, useApp } from './src/context/AppContext';
 import TutorialOverlay from './src/components/TutorialOverlay';
@@ -7,19 +8,26 @@ import { TutorialProvider } from './src/components/TutorialTarget';
 // Renders the navigator plus the global first-launch tutorial overlay.
 // Kept as a child of AppProvider so it can read tutorial state from context.
 function AppContent() {
-    const { tutorialVisible, closeTutorial } = useApp();
+    const { tutorialVisible, closeTutorial, awaitingAssignment } = useApp();
     return (
         <TutorialProvider>
             <AppNavigator />
-            <TutorialOverlay visible={tutorialVisible} onClose={closeTutorial} />
+            {/* The walkthrough points at the main tabs, which the waiting
+                screen doesn't have; it shows once a room is assigned. */}
+            <TutorialOverlay
+                visible={tutorialVisible && !awaitingAssignment}
+                onClose={closeTutorial}
+            />
         </TutorialProvider>
     );
 }
 
 export default function App() {
     return (
-        <AppProvider>
-            <AppContent />
-        </AppProvider>
+        <SafeAreaProvider>
+            <AppProvider>
+                <AppContent />
+            </AppProvider>
+        </SafeAreaProvider>
     );
 }

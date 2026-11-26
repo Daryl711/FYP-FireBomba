@@ -217,15 +217,18 @@ The `auth({...})` helper builds the fakes. Options switch scenarios, for example
 | a successful reset changes the password and logs out every device | Supabase is asked to set the new password, and **all** the user's sessions are deleted. |
 | if Supabase rejects the new password, sessions are kept | Supabase errors, giving 400 with its message. Sessions aren't deleted. |
 
-### 4.3 `alertController.test.js`: alerts and sensor thresholds (10 tests)
+### 4.3 `alertController.test.js`: alerts and sensor thresholds (13 tests)
 
-**What it tests:** the real `controller/alertController.js`, with fakes for the alert model, the database and the MQTT event emitter. Thresholds: temperature 60 °C, smoke 300 ppm, gas 500 ppm.
+**What it tests:** the real `controller/alertController.js`, with fakes for the alert model, the database and the MQTT event emitter, plus the alert list query in the real `models/AlertNotification.js` with a recording fake Supabase. Thresholds: temperature 60 °C, smoke 300 ppm, gas 500 ppm.
 
 | Test | How it works |
 |---|---|
 | an MQTT message on home/room-N/alerts creates an alert; other topics are ignored | Sends 3 MQTT events on the fake emitter. Only `home/room-3/alerts` creates an alert. `.../sensors` and `room-x` don't. |
 | a failed MQTT alert save does not crash the server | The alert model throws, and the event handler catches it. The test passes if nothing crashes. |
-| the alert list is the user's own alerts in the app's format with a relative time | Fake alerts from 30s, 5m, 3h and 2d ago are formatted as `30s ago`, `5m ago`, `3h ago` and `2d ago`. A missing room name becomes `Unknown Room`. Only `user-1`'s alerts are requested. |
+| the alert list is the user's own alerts in the app's format with a relative time | Fake alerts from 30s, 5m, 3h and 2d ago are formatted as `30s ago`, `5m ago`, `3h ago` and `2d ago`. A missing room name becomes `Unknown Room`. Only `user-1`'s alerts are requested. Each alert also carries its `seq` and raw `timestamp`. |
+| ?afterSeq=N asks only for newer alerts; a missing or junk value means the full list | `afterSeq=42` and `0` are passed to the model. Missing, `abc`, `-1` and `1.5` fall back to the full list. |
+| the alert model only reads the last 7 days of the user's visible alerts | The query filters `alert.timestamp` to 7 days ago, the user, and not hidden. A full fetch has no `afterSeq` filter. |
+| afterSeq filters on the user's notification id and each alert carries it as seq, newest first | `afterSeq=7` becomes `user_notification_id > 7`. Rows come back newest first with `seq` set. |
 | marking read and clearing only touch the logged-in user's copy of the alert | The model is called with `(alertId, "user-1")`, the logged-in user. |
 | marking read or clearing an alert the user does not have returns 404 | The model reports 0 rows changed, giving 404. |
 | mark-all-read and clear-all apply to the logged-in user | Each is called with `"user-1"`. |
@@ -305,6 +308,8 @@ These were already in the project and use the same sandbox-and-fakes approach.
 | | Bilik database failures propagate rather than looking like empty results | Errors aren't hidden as "no rooms". |
 | | home routes use the Bilik model and keep the frontend room response | The home endpoints keep the response format the app expects. |
 | | home rejects invalid or other-household room requests before querying | Bad or foreign room IDs are rejected first. |
+| | an unassigned account gets bilikId null plus its admin flag | A new user with no household gets `bilikId: null` (not an error) and whether they are an admin. |
+| | admin status comes from user_roles, not the profile role column | Admins are read from the same `user_roles` table the signup email uses. |
 | | authentication derives room access from the Bilik model | The login middleware uses household membership. |
 | | digital twin controller gets Bilik labels from the model and preserves layout format | The 3D layout response is unchanged. |
 | `cameraSettings.test.js` | camera reads and writes use the selected room rather than the user's default room | The camera on/off setting applies to the chosen room. |
@@ -313,9 +318,9 @@ These were already in the project and use the same sandbox-and-fakes approach.
 | `criticalRiskAlerts.test.js` | critical episodes create existing-pipeline alerts once per room and rearm after a lower level | 5 critical readings in a row make 1 alert. After the risk drops, a new critical reading alerts again. |
 | | failed alert creation retries on the next critical update | If saving the alert fails, the next critical reading tries again. |
 | | cloud MQTT invokes the alert pipeline only for valid, fresh, nonretained risk messages | Old, broken or replayed (retained) MQTT messages are ignored. |
-| `fireAlarmBroadcast.test.js` | fire alerts reach every household, role, and registered device through the existing pipeline | Every user and every registered phone is notified. |
+| `fireAlarmBroadcast.test.js` | fire alerts reach every household, role, and registered device through the existing pipeline | Every user and every registered phone is notified. All users' copies are written in one bulk insert. |
 | | a fire in a shared space is broadcast and multiple warnings retain separate unread records | Shared areas alert everyone, and each warning is tracked separately. |
-| | all-user and device queries paginate and Expo requests stay within 100 messages | Large user lists are fetched in pages, and push batches stay within Expo's limit of 100. |
+| | all-user and device queries paginate and Expo requests stay within 100 messages | Large user lists are fetched in pages, notification rows go in bulk inserts of up to 500, and push batches stay within Expo's limit of 100. |
 | | push failures preserve each user's in-app fire notification | If a push fails, the in-app alert is still saved. |
 | | no warnings never create notifications or pushes | No warning means nothing is sent. |
 | | older push-token schemas retain the default alarm fallback | Old phones without a chosen sound get the default alarm. |
@@ -331,7 +336,11 @@ These were already in the project and use the same sandbox-and-fakes approach.
 | | readings for rooms the device is not authorized for are rejected, not stored or alerted | A Pi can't write (or raise a fire alarm for) a room that isn't registered to it. |
 | | a retried batch counts as synced without re-publishing or re-alerting | Resending a batch creates no duplicates, live updates or alarms. |
 | | bulk sync publishes only the newest reading per room | A backlog doesn't flood the app with old readings. |
+| | after an outage, backlog readings synced after the live ones are stored but never streamed | Live readings stream; an hour-old backlog synced afterwards is stored but not shown as current. |
+| | a recent reading older than the last one streamed for its room is not streamed | Streamed readings never go backwards in time. |
 | | a live flame raises one alert per room; backlogged flames raise none | Only a current fire raises an alarm, once per room. |
+| | the Pi gets its reply once readings are stored, without waiting for the fire alert | A fire alert that never finishes doesn't hold up the Pi's 200 reply, and the alert is still started. |
+| | a failing fire alert never changes the Pi's reply | If raising the alert fails, the Pi still gets 200 with its readings marked synced. |
 | | bulk sync rejects a malformed body and reports database failures as 500 | Bad requests are refused, and a database error tells the Pi to retry. |
 | `syncDeviceAuth.test.js` | a known device with the right key passes and carries its rooms | `PI001` with its key gets through with rooms 1 to 4. |
 | | missing, malformed or wrong credentials all get the same 401 | No headers, a bad device id, a non-Bearer or wrong key, or an unknown device are all refused with the same message. |
@@ -428,6 +437,20 @@ These were already in the project and use the same sandbox-and-fakes approach.
 | `roomData.test.cjs` | login loads shared rooms using the authenticated bilik and logout clears them | Rooms come from the household, and logout clears them. |
 | | room loading errors can be retried through the same household loading path | Retry after an error works. |
 | | a household with no rooms loads as an empty list | An empty household isn't an error. |
+| | an account with no bilik waits for an admin without asking for rooms | A new, unassigned user gets the waiting screen, and logout resets it. |
+| | a bilik with no rooms also counts as unassigned | A household with no rooms also waits for an admin. |
+| | admins bypass the waiting screen | Admins always get the normal app. |
+| | a failed first check falls back to the normal app, not the waiting screen | Offline at sign-in shows the usual offline / retry screens instead. |
+| | assignment is picked up on the next check, and a failed check keeps the last answer | Once assigned, the next check opens the app; an outage never flips it. |
+| | after the first full fetch, polls ask only for alerts newer than the highest seq held | The first fetch is the full list; later polls send `afterSeq` and add new alerts on top. |
+| | an incremental poll keeps alerts marked read on this phone as read | A new alert arriving doesn't undo a local mark-read. |
+| | alerts older than 7 days are dropped and time labels are recomputed | A 7-day-old alert disappears, and `time` is recomputed from `timestamp`. |
+| | pull-to-refresh fetches the full list and replaces alerts cleared elsewhere | Pull-to-refresh does a full fetch, so alerts cleared on another phone go away. |
+| | alerts without a seq (older backend) are always fetched in full | Works against a backend without the change. |
+| `pendingAssignment.test.cjs` | explains the account is waiting for an admin | The waiting screen shows its message and the user's name. |
+| | check again re-runs the room check and says when still unassigned | The button re-checks and says "still waiting" if nothing changed. |
+| | fire safety modules stay reachable | Fire safety learning works before a room is assigned. |
+| | re-checks in the background only while online | Auto-check every 30 s, paused while offline. |
 | `sensorHistoryGraph.test.cjs` | history stays within the SVG even with future synced times | The graph never draws outside its box. |
 | `tutorialLayout.test.cjs` | bubble follows upper features and sits above bottom tabs and emergency button | Tutorial bubbles don't cover key buttons. |
 | | small screens and larger translated bubbles stay within the viewport | Longer BM text still fits on small phones. |

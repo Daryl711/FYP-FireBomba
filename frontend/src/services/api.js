@@ -456,9 +456,12 @@ export async function getSensorAggregates(roomId, limit = 10) {
   }
 }
 
-export async function getAlerts() {
+// afterSeq: only alerts newer than this (the highest `seq` already held).
+// Omit it for the full 7-day list.
+export async function getAlerts({ afterSeq } = {}) {
   try {
-    const response = await authFetch(`${API_ROOT}/alerts`);
+    const query = Number.isInteger(afterSeq) ? `?afterSeq=${afterSeq}` : "";
+    const response = await authFetch(`${API_ROOT}/alerts${query}`);
     return await safeParseResponse(response);
   } catch (error) {
     return { error: "Network error. Cannot connect to server." };

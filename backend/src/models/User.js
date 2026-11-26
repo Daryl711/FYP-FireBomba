@@ -1,9 +1,5 @@
 const supabase = require("../config/supabase");
 
-// New accounts join this bilik until signup lets the user pick one
-// (the MySQL version put everyone in room 1).
-const DEFAULT_BILIK_ID = 1;
-
 // Fire alarms reach every account, regardless of household or role. Page through
 // profiles so the database response limit cannot silently omit recipients.
 exports.getAllUserIds = async () => {
@@ -35,10 +31,12 @@ exports.checkEmail = async (email) => {
   return data !== null;
 };
 
-// Creates the Supabase Auth account and its public.users profile. If the
-// profile insert fails the auth account is removed again, so a half-made user
-// cannot sign in to a "User profile not found" error.
-exports.addUser = async (fullName, email, password, phone = null, bilikId = DEFAULT_BILIK_ID) => {
+// Creates the Supabase Auth account and its public.users profile. New
+// accounts start with no bilik: an admin assigns one from the dashboard (they
+// are emailed on signup), and until then the app shows a waiting screen.
+// If the profile insert fails the auth account is removed again, so a
+// half-made user cannot sign in to a "User profile not found" error.
+exports.addUser = async (fullName, email, password, phone = null, bilikId = null) => {
   const { data, error } = await supabase.auth.admin.createUser({
     email,
     password,

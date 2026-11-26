@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS rooms (
 
 CREATE TABLE users (
     user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-    bilik_id INTEGER NOT NULL,
+    bilik_id INTEGER, -- NULL until an admin assigns the account
     email VARCHAR(255) NOT NULL UNIQUE,
     full_name VARCHAR(100) NOT NULL,
     role VARCHAR(20) NOT NULL,

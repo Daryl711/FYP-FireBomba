@@ -53,6 +53,33 @@ import {
 
 const AppContext = createContext(null);
 
+// Alerts older than this drop out of the app (the backend sends no older).
+const ALERT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+// Polls normally fetch only new alerts. Every so often fetch the full list
+// to pick up read/cleared changes made on the user's other phones.
+const ALERT_FULL_RESYNC_MS = 5 * 60 * 1000;
+
+const formatAlertTime = (timestamp) => {
+  const diff = Math.max(0, Math.floor((Date.now() - new Date(timestamp).getTime()) / 1000));
+  if (diff < 60) return `${diff}s ago`;
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  return `${Math.floor(diff / 86400)}d ago`;
+};
+
+// Merges a poll's alerts into the list already held: drops ones past the
+// 7-day window, refreshes the "5m ago" labels, newest first. Alerts from an
+// older backend without `timestamp` are kept as they came.
+export function mergeAlerts(current, incoming, now = Date.now()) {
+  const byId = new Map(current.map((item) => [item.id, item]));
+  for (const item of incoming) byId.set(item.id, item);
+  const time = (item) => (item.timestamp ? new Date(item.timestamp).getTime() : NaN);
+  return [...byId.values()]
+    .filter((item) => !(now - time(item) > ALERT_WINDOW_MS))
+    .map((item) => (item.timestamp ? { ...item, time: formatAlertTime(item.timestamp) } : item))
+    .sort((a, b) => (Number.isNaN(time(a)) || Number.isNaN(time(b)) ? 0 : time(b) - time(a)));
+}
+
 // Fire-safety learning content is kept here so every screen uses the same
 // English/Bahasa Malaysia wording selected by the user.
 const FIRE_SAFETY_CONTENT = {
@@ -687,6 +714,16 @@ const translations = {
       refreshFailedBody:
         "Please check your internet connection and try again.",
     },
+    pendingAssignment: {
+      title: "Waiting for room assignment",
+      body: "Your account hasn't been assigned to a room yet. An administrator has been notified and will assign you shortly.",
+      hint: "This screen updates on its own once you're assigned. You can also pull down or tap Check again.",
+      checkAgain: "Check again",
+      checking: "Checking...",
+      stillWaiting: "Still waiting - you haven't been assigned to a room yet.",
+      fireSafety: "Fire safety modules",
+      fireSafetyDesc: "Learn fire safety while you wait",
+    },
     home: {
       welcomeBack: "Welcome Back,",
       emergencyCall: "Emergency Call",
@@ -1208,6 +1245,16 @@ const translations = {
       refreshFailedTitle: "Gagal memuat semula",
       refreshFailedBody:
         "Sila semak sambungan internet anda dan cuba lagi.",
+    },
+    pendingAssignment: {
+      title: "Menunggu penetapan bilik",
+      body: "Akaun anda belum ditetapkan kepada mana-mana bilik. Pentadbir telah dimaklumkan dan akan menetapkan anda tidak lama lagi.",
+      hint: "Skrin ini akan dikemas kini secara automatik selepas anda ditetapkan. Anda juga boleh tarik ke bawah atau tekan Semak semula.",
+      checkAgain: "Semak semula",
+      checking: "Menyemak...",
+      stillWaiting: "Masih menunggu - anda belum ditetapkan kepada bilik.",
+      fireSafety: "Modul keselamatan kebakaran",
+      fireSafetyDesc: "Belajar keselamatan kebakaran sementara menunggu",
     },
     home: {
       welcomeBack: "Selamat Kembali,",
@@ -1814,6 +1861,17 @@ export function AppProvider({ children }) {
   const alertRef = useRef(null);
   const soundRef = useRef(null);
   const prevUnreadRef = useRef(0);
+  // Mirrors `notifications` for the poll, whose closure would otherwise
+  // only ever see the first render's list.
+  const notificationsRef = useRef([]);
+  // Highest alert `seq` held (null: none yet, so fetch the full list) and
+  // when the last full fetch was.
+  const alertSeqRef = useRef(null);
+  const alertFullAtRef = useRef(0);
+  // Keeps local changes (mark read, clear) in the list the poll merges into.
+  useEffect(() => {
+    notificationsRef.current = notifications;
+  }, [notifications]);
   const pushTokenRef = useRef(null);
   // null until the first registration attempt finishes.
   const [pushRegistered, setPushRegistered] = useState(null);
@@ -1829,6 +1887,13 @@ export function AppProvider({ children }) {
   // The last household + rooms that loaded successfully. A failed reload
   // (e.g. offline) keeps showing these instead of blanking the screens.
   const lastGoodBilikRef = useRef(null);
+  // Whether an admin has given this account a bilik with rooms yet:
+  //   null         - not checked yet this session (navigator shows a splash)
+  //   "unknown"    - every check so far failed, e.g. offline: the normal app
+  //                  and its offline / retry states take over
+  //   "assigned" / "unassigned" - from the last successful check
+  const [roomAssignment, setRoomAssignment] = useState(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   // Callers of refreshBilik waiting for the reload they triggered to finish.
   const bilikWaitersRef = useRef([]);
   // Per data source: failures in a row and when it last loaded. Kept in a
@@ -1991,14 +2056,37 @@ export function AppProvider({ children }) {
   };
 
   // Resolves to { ok } so pull-to-refresh can tell the user when it failed.
-  const fetchAlerts = async () => {
-    const result = await getAlerts();
+  // Normally asks only for alerts newer than the ones held, so a weak
+  // connection downloads a few bytes per poll instead of the whole list.
+  // full: true (pull-to-refresh) re-fetches the whole 7-day list.
+  const fetchAlerts = async ({ full = false } = {}) => {
+    const startedAt = Date.now();
+    const incremental =
+      !full &&
+      alertSeqRef.current !== null &&
+      startedAt - alertFullAtRef.current < ALERT_FULL_RESYNC_MS;
+    const result = await (incremental
+      ? getAlerts({ afterSeq: alertSeqRef.current })
+      : getAlerts());
     if (result?.error || !Array.isArray(result)) {
       recordSync("alerts", false);
       return { ok: false };
     }
     recordSync("alerts", true);
-    const visibleNotifications = result.filter((item) => !item.hidden);
+    if (!incremental) alertFullAtRef.current = startedAt;
+    const incoming = result.filter((item) => !item.hidden);
+    for (const item of incoming) {
+      if (Number.isInteger(item.seq) && item.seq > (alertSeqRef.current ?? 0)) {
+        alertSeqRef.current = item.seq;
+      }
+    }
+    // A full fetch replaces the list (dropping alerts cleared elsewhere);
+    // an incremental one adds to it, keeping local read/cleared changes.
+    const visibleNotifications = mergeAlerts(
+      incremental ? notificationsRef.current : [],
+      incoming,
+    );
+    notificationsRef.current = visibleNotifications;
     const newUnreadCount = visibleNotifications.filter((a) => a.unread).length;
     if (newUnreadCount > prevUnreadRef.current && soundRef.current) {
       soundRef.current
@@ -2108,6 +2196,9 @@ export function AppProvider({ children }) {
       setDataStale(null);
       return;
     }
+    // A new session (or another user) starts with a full alert fetch.
+    alertSeqRef.current = null;
+    alertFullAtRef.current = 0;
     let cancelled = false;
     const poll = (task, intervalMs, timerRef) => {
       const run = async () => {
@@ -2140,6 +2231,8 @@ export function AppProvider({ children }) {
         setBilik(null);
         setBilikError(null);
         setBilikLoading(false);
+        setRoomAssignment(null);
+        setIsAdmin(false);
         return;
       }
 
@@ -2151,19 +2244,32 @@ export function AppProvider({ children }) {
         const fetchedBilik = await apiGetBilikData();
         if (!mounted) return;
         if (fetchedBilik?.error) throw new Error(fetchedBilik.error);
-        if (fetchedBilik?.bilikId == null) {
+        const admin = fetchedBilik?.isAdmin === true;
+        setIsAdmin(admin);
+        const hasBilik = fetchedBilik?.bilikId != null;
+        // Admins skip the waiting screen, so for them a missing bilik is
+        // still the Home error it always was.
+        if (!hasBilik && admin) {
           throw new Error("No Bilik is associated with this account.");
         }
-        const rooms = await getRoomsByBilik(fetchedBilik.bilikId);
-        if (!mounted) return;
-        if (rooms?.error) throw new Error(rooms.error);
-        if (!Array.isArray(rooms)) throw new Error("Invalid rooms response.");
-        lastGoodBilikRef.current = { bilik: fetchedBilik, rooms };
+        let rooms = [];
+        if (hasBilik) {
+          rooms = await getRoomsByBilik(fetchedBilik.bilikId);
+          if (!mounted) return;
+          if (rooms?.error) throw new Error(rooms.error);
+          if (!Array.isArray(rooms)) throw new Error("Invalid rooms response.");
+        }
+        const loadedBilik = hasBilik ? fetchedBilik : null;
+        lastGoodBilikRef.current = { bilik: loadedBilik, rooms };
         setRoomData(rooms);
-        setBilik(fetchedBilik);
+        setBilik(loadedBilik);
+        setRoomAssignment(rooms.length > 0 ? "assigned" : "unassigned");
         ok = true;
       } catch (error) {
         if (mounted) {
+          // A failed check never decides "unassigned": with no earlier answer
+          // the normal app and its offline handling are shown instead.
+          setRoomAssignment((current) => current ?? "unknown");
           const message = error.message || "Could not load Bilik information.";
           setBilikError(message);
           // Already loaded once: keep showing that data and just flag the
@@ -2425,6 +2531,10 @@ export function AppProvider({ children }) {
       bilikLoading,
       bilikError,
       refreshBilik,
+      isAdmin,
+      roomAssignment,
+      // Signed in, but no admin has assigned a bilik with rooms yet.
+      awaitingAssignment: roomAssignment === "unassigned" && !isAdmin,
       isOnline,
       dataStale,
       notifications,
@@ -2433,7 +2543,7 @@ export function AppProvider({ children }) {
       markNotificationRead,
       clearNotification,
       clearAllNotifications,
-      refreshAlerts: () => (token ? fetchAlerts() : Promise.resolve({ ok: false })),
+      refreshAlerts: () => (token ? fetchAlerts({ full: true }) : Promise.resolve({ ok: false })),
       // Reload the household and its rooms together, including Home's Retry.
       refreshRoomData: () =>
         token ? refreshBilik() : Promise.resolve({ ok: false }),
@@ -2481,6 +2591,8 @@ export function AppProvider({ children }) {
     avatarUrl,
     bilikLoading,
     bilikError,
+    isAdmin,
+    roomAssignment,
     isOnline,
     dataStale,
   ]);

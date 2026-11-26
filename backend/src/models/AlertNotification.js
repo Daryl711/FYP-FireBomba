@@ -1,7 +1,7 @@
 const supabase = require("../config/supabase");
 const User = require("./User");
 const {
-  createUserNotification,
+  createUserNotifications,
   markRead: markUserNotificationRead,
   markAllRead: markUserNotificationAllRead,
   hideNotification: hideUserNotification,
@@ -9,14 +9,34 @@ const {
 } = require("./UserNotification");
 const { sendFireAlarm } = require("../services/pushService");
 
-exports.getAlertsByUser = async (userId) => {
-  const { data, error } = await supabase
+// The app only keeps alerts this recent; anything older is never sent.
+const ALERT_WINDOW_DAYS = 7;
+exports.ALERT_WINDOW_DAYS = ALERT_WINDOW_DAYS;
+
+// afterSeq: only rows newer than this user_notification_id, so the app's
+// 10-second poll downloads just the new alerts instead of the whole list.
+// It is the user's own row id (not alert_id) because two rooms alerting at
+// once can create this user's rows out of alert_id order.
+exports.getAlertsByUser = async (userId, { afterSeq = null } = {}) => {
+  const cutoff = new Date(
+    Date.now() - ALERT_WINDOW_DAYS * 24 * 60 * 60 * 1000,
+  ).toISOString();
+
+  let query = supabase
     .from("user_notifications")
     .select(
-      "is_read, is_hidden, alert:alert_id!inner (alert_id, room_id, timestamp, warning_title, room:room_id (name))",
+      "user_notification_id, is_read, is_hidden, alert:alert_id!inner (alert_id, room_id, timestamp, warning_title, room:room_id (name))",
     )
     .eq("user_id", userId)
-    .eq("is_hidden", false);
+    .eq("is_hidden", false)
+    // !inner above makes this drop the user_notifications row too.
+    .gte("alert.timestamp", cutoff);
+
+  if (afterSeq !== null) {
+    query = query.gt("user_notification_id", afterSeq);
+  }
+
+  const { data, error } = await query;
 
   if (error) {
     throw error;
@@ -25,7 +45,8 @@ exports.getAlertsByUser = async (userId) => {
   // Flattened to the shape the MySQL join used to return. PostgREST cannot
   // order parent rows by an embedded column, so the newest-first sort is here.
   return data
-    .map(({ is_read, is_hidden, alert }) => ({
+    .map(({ user_notification_id, is_read, is_hidden, alert }) => ({
+      seq: user_notification_id,
       alert_id: alert.alert_id,
       room_id: alert.room_id,
       timestamp: alert.timestamp,
@@ -76,9 +97,7 @@ exports.createAlert = async (data) => {
     }
     insertIds.push(alert.alert_id);
 
-    for (const userId of userIds) {
-      await createUserNotification(userId, alert.alert_id);
-    }
+    await createUserNotifications(userIds, alert.alert_id);
   }
 
   // Rings phones where the app is backgrounded or closed; open apps also

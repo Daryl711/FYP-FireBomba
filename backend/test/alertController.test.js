@@ -11,7 +11,7 @@ function alerts({ stored = [], affected = 1, rooms = { 5: { user_id: "owner", na
   const mqttEvents = new EventEmitter();
   const maybeFail = () => { if (fail) throw new Error("database down"); };
   const Alert = {
-    getAlertsByUser: async (userId) => { maybeFail(); log.push(["list", userId]); return stored; },
+    getAlertsByUser: async (userId, { afterSeq } = {}) => { maybeFail(); log.push(["list", userId, afterSeq]); return stored; },
     markRead: async (id, userId) => { maybeFail(); log.push(["read", id, userId]); return affected; },
     deleteAlert: async (id, userId) => { maybeFail(); log.push(["delete", id, userId]); return affected; },
     markAllRead: async (userId) => { maybeFail(); log.push(["readAll", userId]); },
@@ -59,19 +59,70 @@ test("a failed MQTT alert save does not crash the server", async () => {
 
 test("the alert list is the user's own alerts in the app's format with a relative time", async () => {
   const stored = [
-    { alert_id: 1, room_name: "Kitchen", room_id: 5, warning_title: "Smoke", is_read: false, timestamp: ago(30) },
-    { alert_id: 2, room_name: null, room_id: 6, warning_title: "Heat", is_read: true, timestamp: ago(5 * 60) },
-    { alert_id: 3, room_name: "Hall", room_id: 7, warning_title: "Gas", is_read: true, timestamp: ago(3 * 3600) },
-    { alert_id: 4, room_name: "Bed", room_id: 8, warning_title: "Flame", is_read: true, timestamp: ago(2 * 86400) },
+    { seq: 11, alert_id: 1, room_name: "Kitchen", room_id: 5, warning_title: "Smoke", is_read: false, timestamp: ago(30) },
+    { seq: 12, alert_id: 2, room_name: null, room_id: 6, warning_title: "Heat", is_read: true, timestamp: ago(5 * 60) },
+    { seq: 13, alert_id: 3, room_name: "Hall", room_id: 7, warning_title: "Gas", is_read: true, timestamp: ago(3 * 3600) },
+    { seq: 14, alert_id: 4, room_name: "Bed", room_id: 8, warning_title: "Flame", is_read: true, timestamp: ago(2 * 86400) },
   ];
   const { run, log } = alerts({ stored });
   const res = await run("getAlerts");
   assert.equal(res.code, 200);
-  assert.deepEqual(log, [["list", "user-1"]]);
-  assert.deepEqual(res.body[0], { id: 1, room: "Kitchen", roomId: 5, warningTitle: "Smoke", unread: true, time: "30s ago" });
+  assert.deepEqual(log, [["list", "user-1", null]]);
+  assert.deepEqual(res.body[0], {
+    id: 1, seq: 11, room: "Kitchen", roomId: 5, warningTitle: "Smoke", unread: true,
+    timestamp: stored[0].timestamp, time: "30s ago",
+  });
   assert.equal(res.body[1].room, "Unknown Room");
   assert.equal(res.body[1].unread, false);
   assert.deepEqual(res.body.map((a) => a.time), ["30s ago", "5m ago", "3h ago", "2d ago"]);
+});
+
+test("?afterSeq=N asks only for newer alerts; a missing or junk value means the full list", async () => {
+  for (const [query, expected] of [[{ afterSeq: "42" }, 42], [{ afterSeq: "0" }, 0], [{}, null], [{ afterSeq: "abc" }, null], [{ afterSeq: "-1" }, null], [{ afterSeq: "1.5" }, null]]) {
+    const { run, log } = alerts();
+    assert.equal((await run("getAlerts", { query })).code, 200);
+    assert.deepEqual(log, [["list", "user-1", expected]], JSON.stringify(query));
+  }
+});
+
+// ---------- Alert model: 7-day window and afterSeq ----------
+
+// Records the Supabase query the model builds and answers with `rows`.
+function alertModel(rows) {
+  const calls = [];
+  const query = {};
+  for (const method of ["select", "eq", "gte", "gt"]) {
+    query[method] = (...args) => { calls.push([method, ...args]); return query; };
+  }
+  query.then = (resolve) => resolve({ data: rows, error: null });
+  const model = load("models/AlertNotification.js", {
+    "../config/supabase": { from: (table) => { calls.push(["from", table]); return query; } },
+    "./User": {}, "./UserNotification": {}, "../services/pushService": {},
+  }, { globals: { Date } });
+  return { model, calls };
+}
+
+test("the alert model only reads the last 7 days of the user's visible alerts", async () => {
+  const { model, calls } = alertModel([]);
+  const before = Date.now();
+  await model.getAlertsByUser("user-1");
+  const gte = calls.find(([method]) => method === "gte");
+  assert.equal(gte[1], "alert.timestamp");
+  const cutoffAge = before - Date.parse(gte[2]);
+  assert.ok(Math.abs(cutoffAge - 7 * 86400 * 1000) < 5000, `cutoff ${cutoffAge}ms ago`);
+  assert.ok(calls.some(([m, c, v]) => m === "eq" && c === "user_id" && v === "user-1"));
+  assert.ok(calls.some(([m, c, v]) => m === "eq" && c === "is_hidden" && v === false));
+  assert.ok(!calls.some(([method]) => method === "gt"), "no afterSeq filter on a full fetch");
+});
+
+test("afterSeq filters on the user's notification id and each alert carries it as seq, newest first", async () => {
+  const { model, calls } = alertModel([
+    { user_notification_id: 8, is_read: false, is_hidden: false, alert: { alert_id: 3, room_id: 1, timestamp: ago(60), warning_title: "Fire", room: { name: "Hall" } } },
+    { user_notification_id: 9, is_read: true, is_hidden: false, alert: { alert_id: 4, room_id: 2, timestamp: ago(10), warning_title: "Fire", room: null } },
+  ]);
+  const result = await model.getAlertsByUser("user-1", { afterSeq: 7 });
+  assert.ok(calls.some(([m, c, v]) => m === "gt" && c === "user_notification_id" && v === 7));
+  assert.deepEqual(result.map((a) => [a.seq, a.alert_id, a.room_name]), [[9, 4, null], [8, 3, "Hall"]]);
 });
 
 // ---------- Read, clear, read-all, clear-all ----------

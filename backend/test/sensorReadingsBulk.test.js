@@ -23,6 +23,7 @@ function setup({
   stored = [],
   failInsert = false,
   deviceRooms = [1, 2, 99],
+  createAlert = null,
 } = {}) {
   const device = { id: "PI001", roomIds: new Set(deviceRooms) };
   const calls = { inserted: null, frontend: [], twin: [], alerts: [] };
@@ -42,7 +43,7 @@ function setup({
   const controller = load("controller/syncController.js", {
     "../models/SensorReading": model,
     "../models/AlertNotification": {
-      createAlert: async ({ roomId }) => calls.alerts.push(roomId),
+      createAlert: createAlert ?? (async ({ roomId }) => calls.alerts.push(roomId)),
     },
     "../models/SensorAggregate": {},
     "../services/sensorAggregateStream": {},
@@ -133,19 +134,48 @@ test("a retried batch counts as synced without re-publishing or re-alerting", as
   assert.deepEqual(calls.alerts, []);
 });
 
+const secondsAgo = (seconds) => new Date(Date.now() - seconds * 1000).toISOString();
+
 test("bulk sync publishes only the newest reading per room", async () => {
   const { calls, send } = setup();
   await send({
     readings: [
-      piReading(1, { reading_timestamp: "2026-10-21T14:05:00" }),
-      piReading(2, { reading_timestamp: "2026-10-21T14:05:20", temperature: 35 }),
-      piReading(3, { reading_timestamp: "2026-10-21T14:05:10" }),
-      piReading(4, { room_id: 2 }),
+      piReading(1, { reading_timestamp: secondsAgo(30) }),
+      piReading(2, { reading_timestamp: secondsAgo(10), temperature: 35 }),
+      piReading(3, { reading_timestamp: secondsAgo(20) }),
+      piReading(4, { room_id: 2, reading_timestamp: secondsAgo(15) }),
     ],
   });
 
   assert.deepEqual(calls.frontend.map((r) => r.pi_reading_id).sort(), [2, 4]);
   assert.deepEqual(calls.twin.map((r) => r.pi_reading_id).sort(), [2, 4]);
+});
+
+test("after an outage, backlog readings synced after the live ones are stored but never streamed", async () => {
+  const { calls, send } = setup();
+  // The Pi sends its last 5 minutes first...
+  const live = await send({ readings: [piReading(50, { reading_timestamp: secondsAgo(20) })] });
+  assert.deepEqual(live.body.synced, [50]);
+  assert.deepEqual(calls.frontend.map((r) => r.pi_reading_id), [50]);
+
+  // ...then the backlog, chronologically: older than the live window.
+  const backlog = await send({
+    readings: [
+      piReading(1, { reading_timestamp: secondsAgo(3600) }),
+      piReading(2, { reading_timestamp: secondsAgo(3000) }),
+    ],
+  });
+  assert.deepEqual(backlog.body.synced, [1, 2], "history is still stored");
+  assert.deepEqual(calls.frontend.map((r) => r.pi_reading_id), [50], "the app never sees an hour-old reading as current");
+  assert.deepEqual(calls.twin.map((r) => r.pi_reading_id), [50]);
+});
+
+test("a recent reading older than the last one streamed for its room is not streamed", async () => {
+  const { calls, send } = setup();
+  await send({ readings: [piReading(10, { reading_timestamp: secondsAgo(10) })] });
+  await send({ readings: [piReading(9, { reading_timestamp: secondsAgo(60) })] });
+  await send({ readings: [piReading(11, { reading_timestamp: secondsAgo(5) })] });
+  assert.deepEqual(calls.frontend.map((r) => r.pi_reading_id), [10, 11]);
 });
 
 test("a live flame raises one alert per room; backlogged flames raise none", async () => {
@@ -165,6 +195,30 @@ test("a live flame raises one alert per room; backlogged flames raise none", asy
   });
 
   assert.deepEqual(calls.alerts, [1]);
+});
+
+test("the Pi gets its reply once readings are stored, without waiting for the fire alert", async () => {
+  // The alert (user rows + Expo push) never finishes: the reply must not wait.
+  let alertStarted = false;
+  const { send } = setup({
+    createAlert: () => { alertStarted = true; return new Promise(() => {}); },
+  });
+  const res = await send({
+    readings: [piReading(1, { reading_timestamp: new Date().toISOString(), flame_detected: 1 })],
+  });
+  assert.equal(res.code, 200);
+  assert.deepEqual(res.body.synced, [1]);
+  assert.equal(alertStarted, true, "the alert is still raised, after the reply");
+});
+
+test("a failing fire alert never changes the Pi's reply", async () => {
+  const { send } = setup({ createAlert: async () => { throw new Error("supabase down"); } });
+  const res = await send({
+    readings: [piReading(1, { reading_timestamp: new Date().toISOString(), flame_detected: 1 })],
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(res.code, 200);
+  assert.deepEqual(res.body.synced, [1]);
 });
 
 test("bulk sync rejects a malformed body and reports database failures as 500", async () => {

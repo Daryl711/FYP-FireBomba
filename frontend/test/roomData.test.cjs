@@ -8,18 +8,21 @@ const React = require("react");
 const { create, act } = require("react-test-renderer");
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-async function renderApp(getRoomsByBilik, { getAlerts = async () => [] } = {}) {
+async function renderApp(getRoomsByBilik, {
+  getAlerts = async () => [],
+  getBilikData = async () => ({ bilikId: 2, number: "BILIK-02" }),
+} = {}) {
   const noop = async () => {};
   const api = {
     getStoredSession: async () => ({}),
     getBiometricPreference: async () => false,
     setOnSessionExpired: () => {},
     saveSession: noop, getRefreshToken: noop, logoutUser: noop,
-    getAlerts, getSystemHealth: noop, getAvatar: noop,
-    getBilikData: async () => ({ bilikId: 2, number: "BILIK-02" }),
+    getAlerts, getSystemHealth: noop, getAvatar: noop, markAlertRead: noop,
+    getBilikData,
     getRoomsByBilik,
   };
-  const sound = { unloadAsync: noop };
+  const sound = { unloadAsync: noop, stopAsync: noop, playFromPositionAsync: noop };
   const imports = {
     react: React,
     "react-native": { Platform: { OS: "android" } },
@@ -192,5 +195,153 @@ test("a failed room reload with older rooms on screen is flagged stale at once",
   assert.ok(app.context().dataStale);
   await act(async () => { await app.context().logout(); });
   assert.equal(app.context().dataStale, null, "logging out clears the banner");
+  act(() => app.renderer.unmount());
+});
+
+test("an account with no bilik waits for an admin without asking for rooms", async () => {
+  const calls = [];
+  const app = await renderApp(async (id) => { calls.push(id); return []; }, {
+    getBilikData: async () => ({ bilikId: null, isAdmin: false }),
+  });
+  assert.deepEqual(calls, [], "no rooms request without a bilik");
+  assert.equal(app.context().roomAssignment, "unassigned");
+  assert.equal(app.context().awaitingAssignment, true);
+  assert.equal(app.context().bilik, null);
+  assert.equal(app.context().bilikError, null);
+  await act(async () => { await app.context().logout(); });
+  assert.equal(app.context().roomAssignment, null, "next account starts unchecked");
+  assert.equal(app.context().awaitingAssignment, false);
+  act(() => app.renderer.unmount());
+});
+
+test("a bilik with no rooms also counts as unassigned", async () => {
+  const app = await renderApp(async () => []);
+  assert.equal(app.context().roomAssignment, "unassigned");
+  assert.equal(app.context().awaitingAssignment, true);
+  act(() => app.renderer.unmount());
+});
+
+test("admins bypass the waiting screen", async () => {
+  const noRooms = await renderApp(async () => [], {
+    getBilikData: async () => ({ bilikId: 2, isAdmin: true }),
+  });
+  assert.equal(noRooms.context().isAdmin, true);
+  assert.equal(noRooms.context().awaitingAssignment, false);
+  act(() => noRooms.renderer.unmount());
+
+  const noBilik = await renderApp(async () => [], {
+    getBilikData: async () => ({ bilikId: null, isAdmin: true }),
+  });
+  assert.equal(noBilik.context().awaitingAssignment, false);
+  assert.equal(noBilik.context().bilikError, "No Bilik is associated with this account.");
+  act(() => noBilik.renderer.unmount());
+});
+
+test("a failed first check falls back to the normal app, not the waiting screen", async () => {
+  const app = await renderApp(async () => [], {
+    getBilikData: async () => ({ error: "Network error. Cannot connect to server." }),
+  });
+  assert.equal(app.context().roomAssignment, "unknown");
+  assert.equal(app.context().awaitingAssignment, false);
+  act(() => app.renderer.unmount());
+});
+
+test("assignment is picked up on the next check, and a failed check keeps the last answer", async () => {
+  let bilik = { bilikId: null, isAdmin: false };
+  const app = await renderApp(async () => [{ roomId: 7, name: "Kitchen" }], {
+    getBilikData: async () => bilik,
+  });
+  assert.equal(app.context().awaitingAssignment, true);
+
+  bilik = { error: "Request timed out." };
+  await act(async () => { app.context().refreshRoomData(); });
+  assert.equal(app.context().awaitingAssignment, true, "an outage must not let them in or out");
+
+  bilik = { bilikId: 2, number: "BILIK-02", isAdmin: false };
+  let pending;
+  await act(async () => { pending = app.context().refreshRoomData(); });
+  assert.equal((await pending).ok, true);
+  assert.equal(app.context().roomAssignment, "assigned");
+  assert.equal(app.context().awaitingAssignment, false);
+  assert.equal(app.context().roomData.length, 1);
+  act(() => app.renderer.unmount());
+});
+
+// ---------- Alerts: fetch only new ones, keep 7 days ----------
+
+const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60 * 1000).toISOString();
+const alertRow = (id, seq, minutes, extra = {}) => ({
+  id, seq, room: "Kitchen", roomId: 7, warningTitle: "Fire Detected", unread: true,
+  timestamp: minutesAgo(minutes), time: "stale label", ...extra,
+});
+
+async function renderAlertsApp(answer) {
+  const requests = [];
+  const app = await renderApp(async () => [], {
+    getAlerts: async (options) => { requests.push(options?.afterSeq ?? null); return answer(options); },
+  });
+  const pollAlerts = async () => {
+    const tick = app.scheduled.filter((timer) => timer.interval === 10000).at(-1);
+    await act(async () => { tick.callback(); });
+  };
+  return { app, requests, pollAlerts };
+}
+
+test("after the first full fetch, polls ask only for alerts newer than the highest seq held", async () => {
+  let answer = () => [alertRow(1, 10, 3), alertRow(2, 11, 1, { unread: false })];
+  const { app, requests, pollAlerts } = await renderAlertsApp((options) => answer(options));
+  assert.deepEqual(requests, [null], "first fetch is the full list");
+  assert.deepEqual(Array.from(app.context().notifications, (n) => n.id), [2, 1]);
+
+  answer = () => [alertRow(3, 12, 0)];
+  await pollAlerts();
+  assert.deepEqual(requests, [null, 11]);
+  assert.deepEqual(Array.from(app.context().notifications, (n) => n.id), [3, 2, 1], "new alert added on top, old ones kept");
+
+  answer = () => [];
+  await pollAlerts();
+  assert.deepEqual(requests, [null, 11, 12]);
+  assert.equal(app.context().notifications.length, 3, "an empty poll keeps the list");
+  act(() => app.renderer.unmount());
+});
+
+test("an incremental poll keeps alerts marked read on this phone as read", async () => {
+  let answer = () => [alertRow(1, 10, 3)];
+  const { app, pollAlerts } = await renderAlertsApp(() => answer());
+  await act(async () => { await app.context().markNotificationRead(1); });
+  answer = () => [alertRow(2, 11, 0)];
+  await pollAlerts();
+  const byId = Object.fromEntries(Array.from(app.context().notifications, (n) => [n.id, n.unread]));
+  assert.deepEqual(byId, { 1: false, 2: true });
+  act(() => app.renderer.unmount());
+});
+
+test("alerts older than 7 days are dropped and time labels are recomputed", async () => {
+  const { app } = await renderAlertsApp(() => [
+    alertRow(1, 10, 2),
+    alertRow(2, 11, 7 * 24 * 60 + 1),
+    alertRow(3, 12, 3 * 24 * 60),
+  ]);
+  assert.deepEqual(Array.from(app.context().notifications, (n) => [n.id, n.time]), [[1, "2m ago"], [3, "3d ago"]]);
+  act(() => app.renderer.unmount());
+});
+
+test("pull-to-refresh fetches the full list and replaces alerts cleared elsewhere", async () => {
+  let answer = () => [alertRow(1, 10, 3), alertRow(2, 11, 1)];
+  const { app, requests } = await renderAlertsApp(() => answer());
+  answer = () => [alertRow(2, 11, 1)];
+  let pending;
+  await act(async () => { pending = app.context().refreshAlerts(); });
+  assert.equal((await pending).ok, true);
+  assert.deepEqual(requests, [null, null]);
+  assert.deepEqual(Array.from(app.context().notifications, (n) => n.id), [2]);
+  act(() => app.renderer.unmount());
+});
+
+test("alerts without a seq (older backend) are always fetched in full", async () => {
+  const { app, requests, pollAlerts } = await renderAlertsApp(() => [{ id: 1, unread: true, time: "1m ago" }]);
+  await pollAlerts();
+  assert.deepEqual(requests, [null, null]);
+  assert.deepEqual(Array.from(app.context().notifications, (n) => [n.id, n.time]), [[1, "1m ago"]]);
   act(() => app.renderer.unmount());
 });

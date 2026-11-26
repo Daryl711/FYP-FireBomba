@@ -88,6 +88,7 @@ The live database is Supabase. Schema changes are in `backend/sql/migrations/` a
 1. `001_sensor_aggregates_unique_window.sql`
 2. `002_sensor_readings_pi_reading_id.sql`: needed by the bulk sensor sync. Without it, the Pi's readings can't be stored.
 3. `004_sync_devices.sql`: per-Pi keys for the sync endpoints. Without it (and a registered device), every sync request gets 401.
+4. `005_users_bilik_optional.sql`: lets new accounts start with no bilik. Without it, signup fails, because signup now stores `bilik_id` NULL until an admin assigns one (the app shows a "waiting for room assignment" screen until then).
 
 ## Raspberry Pi sync worker
 

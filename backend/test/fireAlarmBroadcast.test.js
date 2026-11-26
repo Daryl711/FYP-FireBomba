@@ -39,16 +39,21 @@ function pipeline({ users, rooms, devices = [], failPush = false }) {
       eq(column, value) { record.filters.push([column, [value]]); return query; },
       in(column, values) { record.filters.push([column, values]); return query; },
       order(column) { sortColumn = column; return query; },
-      insert(row) {
+      // One row or an array of rows, like supabase-js.
+      insert(rows) {
         const key = table === "alert_notifications" ? "alert_id" : "user_notification_id";
-        inserted = { ...row, [key]: tables[table].length + 1 };
-        tables[table].push(inserted);
+        inserted = [].concat(rows).map((row) => {
+          const stored = { ...row, [key]: tables[table].length + 1 };
+          tables[table].push(stored);
+          return stored;
+        });
+        record.insertedRows = inserted.length;
         return query;
       },
-      single: async () => ({ data: inserted }),
+      single: async () => ({ data: inserted[0] }),
       maybeSingle: async () => ({ data: result().data[0] ?? null }),
       range: async (start, end) => ({ data: result().data.slice(start, end + 1) }),
-      then(resolve, reject) { return Promise.resolve(result()).then(resolve, reject); },
+      then(resolve, reject) { return Promise.resolve(inserted ? { data: inserted } : result()).then(resolve, reject); },
     };
     return query;
   } };
@@ -90,6 +95,7 @@ test("fire alerts reach every household, role, and registered device through the
   assert.equal(p.tables.alert_notifications.length, 1);
   assert.deepEqual(p.tables.user_notifications.map((row) => row.user_id).sort(), users.map((row) => row.user_id).sort());
   assert.ok(p.tables.user_notifications.every((row) => row.alert_id === 1));
+  assert.deepEqual(p.queries.filter((query) => query.table === "user_notifications").map((query) => query.insertedRows), [users.length], "every user's copy in one insert");
   const messages = p.requests.flat();
   assert.equal(messages.length, 4);
   assert.deepEqual(messages.map((message) => message.to).sort(), ["admin-phone", "neighbour-phone", "neighbour-tablet", "owner-phone"]);
@@ -117,6 +123,8 @@ test("all-user and device queries paginate and Expo requests stay within 100 mes
   const p = pipeline({ users, devices, rooms: [{ room_id: 7, name: "Kitchen" }] });
   await p.Alert.createAlert({ roomId: 7, warningTitles: "Fire Detected" });
   assert.equal(p.tables.user_notifications.length, 501);
+  // Bulk inserts: 500 rows, then the last 1 - not 501 round trips.
+  assert.deepEqual(p.queries.filter((query) => query.table === "user_notifications").map((query) => query.insertedRows), [500, 1]);
   assert.equal(p.queries.filter((query) => query.table === "users").length, 2);
   const messages = p.requests.flat();
   assert.equal(messages.length, devices.length);

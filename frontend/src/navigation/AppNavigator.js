@@ -37,6 +37,7 @@ import FireSafetyModuleDetailScreen from "../screens/FireSafetyModuleDetailScree
 import FireSafetyChecklistScreen from "../screens/FireSafetyChecklistScreen";
 import FireSafetyQuizScreen from "../screens/FireSafetyQuizScreen";
 import UnlockScreen from "../screens/UnlockScreen";
+import PendingAssignmentScreen from "../screens/PendingAssignmentScreen";
 
 import { useApp } from "../context/AppContext";
 import { navigationRef } from "./navigationRef";
@@ -299,11 +300,14 @@ function ConnectionBanner() {
 }
 
 export default function AppNavigator() {
-  const { authReady, token, needsUnlock } = useApp();
+  const { authReady, token, needsUnlock, roomAssignment, awaitingAssignment } =
+    useApp();
 
   // Held until the stored session has been read, otherwise the login screen
-  // flashes before the unlock screen replaces it.
-  if (!authReady) {
+  // flashes before the unlock screen replaces it. After sign-in, also held
+  // until the first room check answers, so an unassigned user doesn't see
+  // Home flash before the waiting screen (a failed check lets the app in).
+  if (!authReady || (token && roomAssignment === null)) {
     return (
       <View style={splash.container}>
         <ActivityIndicator size="large" color={COLORS.primary} />
@@ -315,7 +319,21 @@ export default function AppNavigator() {
     <>
     <NavigationContainer ref={navigationRef}>
       <RootStack.Navigator screenOptions={{ headerShown: false }}>
-        {token ? (
+        {token && awaitingAssignment ? (
+          // No bilik or rooms yet: only the waiting screen and the fire
+          // safety modules, which don't depend on a room. Once an admin
+          // assigns the account, the next check swaps in the main app.
+          <>
+            <RootStack.Screen
+              name="PendingAssignment"
+              component={PendingAssignmentScreen}
+            />
+            <RootStack.Screen name="FireSafetyModules" component={FireSafetyModulesScreen} />
+            <RootStack.Screen name="FireSafetyModuleDetail" component={FireSafetyModuleDetailScreen} />
+            <RootStack.Screen name="FireSafetyChecklist" component={FireSafetyChecklistScreen} />
+            <RootStack.Screen name="FireSafetyQuiz" component={FireSafetyQuizScreen} />
+          </>
+        ) : token ? (
           <RootStack.Screen name="Main" component={MainTabs} />
         ) : needsUnlock ? (
           <RootStack.Screen name="Unlock" component={UnlockScreen} />

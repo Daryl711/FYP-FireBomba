@@ -23,6 +23,9 @@ AGGREGATE_RETRY_INTERVAL_SECONDS = 120
 aggregate_sync_lock = Lock()
 
 BATCH_SIZE = 50
+# Readings this recent are sent ahead of any backlog. Matches the backend's
+# FIRE_ALERT_COOLDOWN_MS: older flame readings no longer raise an alert.
+LIVE_WINDOW_MINUTES = 5
 SYNC_INTERVAL_SECONDS = 10
 MAX_BACKOFF_SECONDS = 60
 REQUEST_TIMEOUT_SECONDS = 5
@@ -71,15 +74,27 @@ def get_unsynced_readings(limit=BATCH_SIZE):
     connection = get_pooled_connection()
     cursor = connection.cursor(dictionary=True)
 
-    # PENDING first so a few readings the backend keeps rejecting cannot
-    # block newer readings from ever reaching the front of the queue.
+    # Order of sending:
+    #   1. PENDING readings from the last LIVE_WINDOW_MINUTES, oldest first.
+    #      After an outage these jump the backlog, so a fire happening now
+    #      reaches the backend (and its 5-minute fire-alert check) at once
+    #      instead of waiting for hours of history to drain.
+    #   2. The rest of PENDING, chronologically.
+    #   3. FAILED last, so a few readings the backend keeps rejecting cannot
+    #      block newer ones.
+    # Re-evaluated every batch, so readings arriving while a backlog drains
+    # keep going first.
     cursor.execute("""
         SELECT *
         FROM SensorReadings
         WHERE cloud_sync_status IN ('PENDING', 'FAILED')
-        ORDER BY cloud_sync_status = 'FAILED', reading_id
+        ORDER BY
+            (cloud_sync_status = 'PENDING'
+             AND reading_timestamp >= NOW() - INTERVAL %s MINUTE) DESC,
+            cloud_sync_status = 'FAILED',
+            reading_id
         LIMIT %s
-    """, (limit,))
+    """, (LIVE_WINDOW_MINUTES, limit))
 
     readings = cursor.fetchall()
 

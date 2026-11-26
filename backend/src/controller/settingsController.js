@@ -186,7 +186,7 @@ exports.sendTestAlarm = async (req, res) => {
   }
 };
 
-// The Pi syncs every ~10 s; a room silent for longer than this is offline.
+// A room whose latest sensor reading is older than this counts as offline.
 const SENSOR_OFFLINE_AFTER_MS = 2 * 60 * 1000;
 const FIRE_EVENTS_WINDOW_DAYS = 30;
 

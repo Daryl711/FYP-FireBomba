@@ -11,6 +11,19 @@ const one = async (query) => {
 exports.getById = (userId) =>
   one(supabase.from("users").select("*").eq("user_id", userId));
 
+// Admins are the user_roles rows with role "admin" (the same rule the
+// new-user signup email uses), not public.users.role.
+exports.isAdmin = async (userId) => {
+  const { data, error } = await supabase
+    .from("user_roles")
+    .select("user_id")
+    .eq("user_id", userId)
+    .eq("role", "admin")
+    .limit(1);
+  if (error) throw error;
+  return data.length > 0;
+};
+
 exports.getByEmail = (email) =>
   one(supabase.from("users").select("*").eq("email", email));
 

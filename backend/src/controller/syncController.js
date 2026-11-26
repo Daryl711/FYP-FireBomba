@@ -12,6 +12,13 @@ const FIRE_ALERT_TITLE = "Fire Detected";
 const FIRE_ALERT_COOLDOWN_MS = 5 * 60 * 1000;
 const lastFireAlertAt = new Map();
 
+// Readings older than this are history: not streamed live and not a fire
+// alert. The Pi sends this window ahead of any backlog (LIVE_WINDOW_MINUTES
+// in raspberry/sync/sync.py).
+const LIVE_WINDOW_MS = 5 * 60 * 1000;
+// Timestamp (ms) of the last reading streamed live per room.
+const lastLiveAt = new Map();
+
 // MySQL on the Pi sends booleans as 0/1.
 const isFlame = (value) =>
   value === true || value === 1 || value === "1" || value === "true";
@@ -133,41 +140,57 @@ exports.insertSensorReadingsBulk = async (req, res) => {
     // Only newly stored rows come back; retried duplicates are skipped.
     const saved = await SensorReading.insertSensorReadings(rows);
 
+    const now = Date.now();
+    const isLive = (reading) =>
+      now - new Date(reading.timestamp).getTime() <= LIVE_WINDOW_MS;
+
     // Live streams: one update per room (its newest reading), not a flood
-    // of history when a backlog drains.
+    // of history when a backlog drains. After an outage the Pi sends its
+    // last few minutes first and the backlog afterwards, so backlog rows
+    // arrive later but are older: the app (which orders by the cloud
+    // reading_id) would show them as current. Only readings that are
+    // recent and newer than the last one streamed for the room go live.
     const newestByRoom = new Map();
     for (const reading of saved) {
+      if (!isLive(reading)) continue;
       const current = newestByRoom.get(reading.room_id);
       if (!current || new Date(reading.timestamp) > new Date(current.timestamp)) {
         newestByRoom.set(reading.room_id, reading);
       }
     }
     for (const reading of newestByRoom.values()) {
+      const at = new Date(reading.timestamp).getTime();
+      if (at <= (lastLiveAt.get(reading.room_id) ?? 0)) continue;
+      lastLiveAt.set(reading.room_id, at);
       sensorReadingStream.publishSensorReading(reading);
       twinSensorStream.publishSensorReading(reading);
     }
 
     // Fire alerts: only recent flames count (a backlog synced after an
     // outage is history, not a live fire), at most one per room.
-    const now = Date.now();
     const roomsOnFire = new Set(
       saved
         .filter(
           (reading) =>
-            isFlame(reading.flame_detected) &&
-            !(now - new Date(reading.timestamp).getTime() > FIRE_ALERT_COOLDOWN_MS),
+            isFlame(reading.flame_detected) && isLive(reading),
         )
         .map((reading) => reading.room_id),
     );
-    for (const roomId of roomsOnFire) {
-      await raiseFireAlert(roomId);
-    }
-
-    return res.status(200).json({
+    // Reply as soon as the readings are stored: this reply is the Pi's
+    // confirmation that they are in Supabase. Raising the alert (alert row,
+    // a row per user, Expo push) happens after it, so that work can no
+    // longer push a slow link past the Pi's 5 s timeout and make it back
+    // off mid-fire. raiseFireAlert catches and logs its own errors.
+    res.status(200).json({
       message: "Sensor readings synced",
       synced: rows.map((row) => row.pi_reading_id),
       rejected,
     });
+
+    for (const roomId of roomsOnFire) {
+      void raiseFireAlert(roomId);
+    }
+    return res;
   } catch (error) {
     console.error("Error bulk syncing sensor readings:", error);
     return res.status(500).json({ error: "Server error" });
