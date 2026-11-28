@@ -175,6 +175,63 @@ class CloudPublicationTests(unittest.TestCase):
             client.loop_stop.assert_not_called()
         self.mqtt.Client.assert_not_called()
 
+    # ---------- Immediate evaluation on a flame change ----------
+
+    def flame(self, room, value, retain=False):
+        from types import SimpleNamespace
+        return SimpleNamespace(
+            topic=f"firebomba/room/{room}/flame", retain=retain,
+            payload=json.dumps({"flame_detected": value}).encode(),
+        )
+
+    def test_only_a_change_in_flame_asks_for_an_immediate_evaluation(self):
+        from types import SimpleNamespace
+        engine = RiskEngine()
+        handle = lambda message: self.service.handle_message(engine, message)
+        self.assertIsNone(handle(self.flame("1", 0)), "a first 'no flame' is not news")
+        self.assertEqual(handle(self.flame("1", 1)), "1", "flame appears")
+        self.assertIsNone(handle(self.flame("1", 1)), "the same value again waits for the tick")
+        self.assertEqual(handle(self.flame("1", 0)), "1", "flame clears")
+        self.assertEqual(handle(self.flame("2", 1)), "2", "a first flame in another room")
+        self.assertIsNone(handle(self.flame("1", 1, retain=True)), "retained messages are ignored")
+        self.assertIsNone(handle(SimpleNamespace(topic="firebomba/room/1/flame", retain=False, payload=b"{")))
+        self.assertIsNone(handle(SimpleNamespace(
+            topic="firebomba/room/1/anomaly", retain=False,
+            payload=json.dumps({"anomaly_score": 0.9}).encode(),
+        )), "other inputs wait for the tick")
+
+    def test_immediate_evaluation_publishes_only_the_changed_room(self):
+        engine = self.critical_engine()
+        for source, field, value in [
+            ("yolo", "yolo_confidence", 0.8),
+            ("flame", "flame_detected", 1),
+            ("anomaly", "anomaly_score", 0.6),
+        ]:
+            engine.update("firebomba/room/2/" + source, {field: value})
+        local, cloud = MagicMock(), MagicMock()
+        local.is_connected.return_value = cloud.is_connected.return_value = True
+        local.publish.return_value.rc = cloud.publish.return_value.rc = 0
+        self.service.publish_room_now(local, cloud, engine, "2")
+        self.assertEqual([c.args[0] for c in local.publish.call_args_list], ["firebomba/room/2/alarm/command"])
+        self.assertEqual([c.args[0] for c in cloud.publish.call_args_list], ["firebomba/room/2/risk"])
+
+    def test_immediate_evaluation_still_sounds_the_alarm_while_the_cloud_is_down(self):
+        engine = self.critical_engine()
+        local, cloud = MagicMock(), MagicMock()
+        local.is_connected.return_value, cloud.is_connected.return_value = True, False
+        local.publish.return_value.rc = 0
+        self.service.publish_room_now(local, cloud, engine, "1")
+        self.assertEqual(local.publish.call_args.args[0], "firebomba/room/1/alarm/command")
+        cloud.publish.assert_not_called()
+
+    def test_immediate_evaluation_does_nothing_without_the_local_broker(self):
+        engine = self.critical_engine()
+        local, cloud = MagicMock(), MagicMock()
+        local.is_connected.return_value, cloud.is_connected.return_value = False, True
+        self.service.publish_room_now(local, cloud, engine, "1")
+        local.publish.assert_not_called()
+        cloud.publish.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -101,7 +101,9 @@ test("fire alerts reach every household, role, and registered device through the
   assert.deepEqual(messages.map((message) => message.to).sort(), ["admin-phone", "neighbour-phone", "neighbour-tablet", "owner-phone"]);
   for (const message of messages) {
     assert.match(message.body, /Kitchen \(Room 7\): Fire Detected/);
-    assert.deepEqual(message.data, { type: "fire", roomId: 7, roomName: "Kitchen", alertIds: [1] });
+    const { sentAt, ...data } = message.data;
+    assert.deepEqual(data, { type: "fire", roomId: 7, roomName: "Kitchen", alertIds: [1] });
+    assert.equal(typeof sentAt, "number", "send time for response-time logging");
     assert.equal(message.priority, "high");
   }
   assert.equal(messages.find((message) => message.to === "owner-phone").sound, "fire_alarm_siren.wav");
@@ -113,6 +115,46 @@ test("a fire in a shared space is broadcast and multiple warnings retain separat
   const p = pipeline({ users: [{ user_id: "user", bilik_id: 1 }], rooms: [{ room_id: 9, name: "Shared space", bilik_id: null }] });
   assert.deepEqual(plain(await p.Alert.createAlert({ roomId: 9, warningTitles: ["Fire Detected", "Smoke detected"] })), [1, 2]);
   assert.deepEqual(p.tables.user_notifications.map((row) => row.alert_id), [1, 2]);
+});
+
+// ---------- Flame-only alerts reach only the room's household ----------
+// The IR flame sensor also reacts to ordinary light, so a lone flame reading
+// may be a false alarm: the bilik's own household is told, not everyone.
+
+const longhouse = () => [
+  { user_id: "owner", bilik_id: 1, role: "user" },
+  { user_id: "owner-spouse", bilik_id: 1, role: "user" },
+  { user_id: "neighbour", bilik_id: 2, role: "user" },
+  { user_id: "admin", bilik_id: null, role: "admin" },
+];
+const longhouseDevices = [
+  { user_id: "owner", token: "owner-phone" },
+  { user_id: "owner-spouse", token: "spouse-phone" },
+  { user_id: "neighbour", token: "neighbour-phone" },
+  { user_id: "admin", token: "admin-phone" },
+];
+
+test("a flame-only alert in a bilik reaches only that bilik's household", async () => {
+  const p = pipeline({ users: longhouse(), rooms: [{ room_id: 7, name: "Kitchen", bilik_id: 1 }], devices: longhouseDevices });
+  assert.deepEqual(plain(await p.Alert.createAlert({ roomId: 7, warningTitles: "Fire Detected", audience: "bilik" })), [1]);
+  assert.deepEqual(p.tables.user_notifications.map((row) => row.user_id).sort(), ["owner", "owner-spouse"]);
+  assert.deepEqual(p.requests.flat().map((message) => message.to).sort(), ["owner-phone", "spouse-phone"]);
+  const userQueries = p.queries.filter((query) => query.table === "users");
+  assert.ok(userQueries.every((query) => JSON.stringify(query.filters) === JSON.stringify([["bilik_id", [1]]])));
+});
+
+test("a flame-only alert in a shared space still reaches everyone", async () => {
+  const p = pipeline({ users: longhouse(), rooms: [{ room_id: 9, name: "Ruai", bilik_id: null }], devices: longhouseDevices });
+  await p.Alert.createAlert({ roomId: 9, warningTitles: "Fire Detected", audience: "bilik" });
+  assert.deepEqual(p.tables.user_notifications.map((row) => row.user_id).sort(), ["admin", "neighbour", "owner", "owner-spouse"]);
+  assert.equal(p.requests.flat().length, 4);
+});
+
+test("a flame-only alert in a bilik nobody is assigned to reaches everyone", async () => {
+  const p = pipeline({ users: longhouse(), rooms: [{ room_id: 8, name: "Bilik tidur", bilik_id: 3 }], devices: longhouseDevices });
+  assert.deepEqual(plain(await p.Alert.createAlert({ roomId: 8, warningTitles: "Fire Detected", audience: "bilik" })), [1]);
+  assert.deepEqual(p.tables.user_notifications.map((row) => row.user_id).sort(), ["admin", "neighbour", "owner", "owner-spouse"]);
+  assert.equal(p.requests.flat().length, 4);
 });
 
 test("all-user and device queries paginate and Expo requests stay within 100 messages", async () => {

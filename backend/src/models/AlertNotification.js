@@ -58,8 +58,28 @@ exports.getAlertsByUser = async (userId, { afterSeq = null } = {}) => {
     .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
 };
 
+// Who an alert reaches:
+//   "all"   (default) every user. Used for Critical risk results, which the
+//           risk engine has already corroborated.
+//   "bilik" only the household that owns the room. Used for flame-only
+//           "Fire Detected" alerts: the IR flame sensor also reacts to ordinary
+//           light, so a lone flame reading may be a false alarm. The owner
+//           should still know what is happening in their bilik, but the rest
+//           of the longhouse is not woken for it. When nobody owns the room -
+//           a shared space with no bilik (e.g. the ruai), or a bilik with no
+//           users assigned yet - it reaches everyone, as checking on it is
+//           then everyone's responsibility. See ARCHITECTURE_FLOW.md,
+//           "Who gets an alert".
+const recipientsFor = async (audience, room) => {
+  if (audience === "bilik" && room?.bilik_id != null) {
+    const household = await User.getUserIdsByBilik(room.bilik_id);
+    if (household.length > 0) return household;
+  }
+  return User.getAllUserIds();
+};
+
 exports.createAlert = async (data) => {
-  const { roomId = null, warningTitles = null } = data || {};
+  const { roomId = null, warningTitles = null, audience = "all" } = data || {};
 
   const titles = Array.isArray(warningTitles)
     ? warningTitles
@@ -69,11 +89,10 @@ exports.createAlert = async (data) => {
 
   if (titles.length === 0) return [];
 
-  // Fire alerts are shared with every user, including other households and
-  // shared-space alerts. Keep each user's read/hidden state in the same pipeline.
+  // Each recipient gets their own read/hidden state in the same pipeline.
   const { data: room, error: roomError } = await supabase
     .from("rooms")
-    .select("name")
+    .select("name, bilik_id")
     .eq("room_id", roomId)
     .maybeSingle();
 
@@ -81,7 +100,7 @@ exports.createAlert = async (data) => {
     throw roomError;
   }
 
-  const userIds = await User.getAllUserIds();
+  const userIds = await recipientsFor(audience, room);
   const roomLabel = room?.name ? `${room.name} (Room ${roomId})` : `Room ${roomId}`;
 
   const insertIds = [];
@@ -99,6 +118,10 @@ exports.createAlert = async (data) => {
 
     await createUserNotifications(userIds, alert.alert_id);
   }
+
+  // The alert row is kept even with no recipients (no users at all), so the
+  // room's fire history and stats stay complete.
+  if (userIds.length === 0) return insertIds;
 
   // Rings phones where the app is backgrounded or closed; open apps also
   // pick the alert up through polling and loop the in-app alarm.

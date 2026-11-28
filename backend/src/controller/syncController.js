@@ -29,7 +29,9 @@ const raiseFireAlert = async (roomId) => {
   lastFireAlertAt.set(roomId, now);
 
   try {
-    await Alert.createAlert({ roomId, warningTitles: FIRE_ALERT_TITLE });
+    // Flame-only, so only the room's own household is alerted (IR false
+    // alarms); see AlertNotification.createAlert.
+    await Alert.createAlert({ roomId, warningTitles: FIRE_ALERT_TITLE, audience: "bilik" });
   } catch (error) {
     // Let the next flame reading retry instead of waiting out the cooldown.
     lastFireAlertAt.delete(roomId);

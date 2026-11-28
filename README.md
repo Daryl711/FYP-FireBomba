@@ -98,8 +98,8 @@ The live database is Supabase. Schema changes are in `backend/sql/migrations/` a
 
 It needs `SYNC_URL` (the backend's sync endpoint, e.g. `https://<backend-host>/api/sync`) in `raspberry/.env`, plus the device keys below. It exits at startup if any are missing.
 
-- Every 10 s, it sends up to 50 unsynced readings in one request to `/api/sync/insert-sensor-readings/bulk`.
-- If the backend can't be reached, it retries after 10, 20, 40, then at most 60 s.
+- Every 5 s, matching the ESP32's reading interval, it sends up to 50 unsynced readings in one request to `/api/sync/insert-sensor-readings/bulk`.
+- If the backend can't be reached, it retries after 5, 10, 20, 40, then at most 60 s.
 - It's safe to resend a batch: the backend skips readings it already stored.
 
 #### Device keys

@@ -1,14 +1,12 @@
 const supabase = require("../config/supabase");
 
-// Fire alarms reach every account, regardless of household or role. Page through
-// profiles so the database response limit cannot silently omit recipients.
-exports.getAllUserIds = async () => {
+// Pages through profiles so the database response limit cannot silently
+// omit alarm recipients. `filter` narrows the query (e.g. to one bilik).
+const pageUserIds = async (filter = (query) => query) => {
   const pageSize = 500;
   const userIds = [];
   for (let offset = 0; ; offset += pageSize) {
-    const { data, error } = await supabase
-      .from("users")
-      .select("user_id")
+    const { data, error } = await filter(supabase.from("users").select("user_id"))
       .order("user_id")
       .range(offset, offset + pageSize - 1);
     if (error) throw error;
@@ -16,6 +14,13 @@ exports.getAllUserIds = async () => {
     if (data.length < pageSize) return userIds;
   }
 };
+
+// Every account, regardless of household or role.
+exports.getAllUserIds = () => pageUserIds();
+
+// The accounts assigned to one bilik (its household).
+exports.getUserIdsByBilik = (bilikId) =>
+  pageUserIds((query) => query.eq("bilik_id", bilikId));
 
 exports.checkEmail = async (email) => {
   const { data, error } = await supabase

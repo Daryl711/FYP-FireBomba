@@ -18,7 +18,9 @@ from mqtt.database import (
 from sync.sync import AGGREGATE_RETRY_INTERVAL_SECONDS, sync_aggregates
 from anomaly_detection.inference import FireAnomalyDetector
 from risk_detection.engine import INPUT_TOPIC, RiskEngine
-from risk_detection.service import handle_message, run_risk_detection, subscribe_inputs
+from risk_detection.service import (
+	handle_message, publish_room_now, run_risk_detection, subscribe_inputs,
+)
 
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -96,7 +98,11 @@ def on_cloud_message(client, userdata, message):
 
 def on_local_message(client, userdata, message):
 	if INPUT_TOPIC.fullmatch(message.topic):
-		handle_message(risk_engine, message)
+		# A flame change is evaluated now; everything else waits for the
+		# 5-second heartbeat in run_risk_detection.
+		room_id = handle_message(risk_engine, message)
+		if room_id is not None:
+			publish_room_now(client, cloud_client, risk_engine, room_id)
 		return
 
 	if PUMP_STATUS_TOPIC.fullmatch(message.topic):

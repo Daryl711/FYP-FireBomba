@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 from datetime import datetime, timezone
 
 import paho.mqtt.client as mqtt
@@ -9,7 +10,11 @@ import paho.mqtt.client as mqtt
 from risk_detection.engine import INPUT_FIELDS
 
 
+# Heartbeat: every room is re-evaluated this often. A change in a room's flame
+# value is evaluated straight away instead (see handle_message), so a fire
+# does not wait for the next tick.
 INTERVAL_SECONDS = 5.0
+FLAME_TOPIC = re.compile(r"^firebomba/room/([^/]+)/flame$")
 logger = logging.getLogger(__name__)
 
 
@@ -19,17 +24,42 @@ def subscribe_inputs(client):
 
 
 def handle_message(engine, message):
+    """Cache one risk input. Returns the room id when the message changed that
+    room's flame value (so it should be evaluated now), otherwise None."""
     try:
         # Retained readings have an unknown age and may predate a restart.
         if message.retain:
-            return
+            return None
+        flame = FLAME_TOPIC.fullmatch(message.topic)
+        before = engine.latest(flame.group(1), "flame") if flame else None
         engine.update(message.topic, json.loads(message.payload.decode("utf-8")))
     except (ValueError, UnicodeError) as error:
         logger.warning("Ignoring invalid input on %s: %s", message.topic, error)
+        return None
+    if not flame:
+        return None
+    after = engine.latest(flame.group(1), "flame")
+    # A first reading of "no flame" is not news; any other change is.
+    if after != before and (before is not None or after == 1):
+        return flame.group(1)
+    return None
 
 
-def publish_risks(client, engine, alarm_client=None):
+def publish_room_now(local_client, cloud_client, engine, room_id):
+    """Evaluate one room immediately, outside the heartbeat."""
+    if local_client.is_connected():
+        publish_risks(
+            cloud_client if cloud_client.is_connected() else None,
+            engine,
+            alarm_client=local_client,
+            rooms={room_id},
+        )
+
+
+def publish_risks(client, engine, alarm_client=None, rooms=None):
     for room_id, result in engine.evaluate().items():
+        if rooms is not None and room_id not in rooms:
+            continue
         result.update(room_id=room_id, timestamp=datetime.now(timezone.utc).isoformat())
         # Local alarms must keep working while AWS IoT is unreachable. Refresh
         # the state each cycle so an ESP32 reconnect receives the current state.

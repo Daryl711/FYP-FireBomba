@@ -50,7 +50,7 @@ node --test test/authController.test.js
 
 # Raspberry Pi (Python), from the raspberry folder
 cd raspberry
-python -m unittest risk_detection.test_engine risk_detection.test_service yolo_detection.test_inference yolo_detection.test_mqtt_output
+python -m unittest risk_detection.test_engine risk_detection.test_service risk_detection.test_alarm_latency_report yolo_detection.test_inference yolo_detection.test_mqtt_output
 ```
 
 The tests use **Node's built-in test runner** (`node:test`) and Python's built-in **`unittest`**, so nothing extra needs to be installed.
@@ -320,6 +320,9 @@ These were already in the project and use the same sandbox-and-fakes approach.
 | | cloud MQTT invokes the alert pipeline only for valid, fresh, nonretained risk messages | Old, broken or replayed (retained) MQTT messages are ignored. |
 | `fireAlarmBroadcast.test.js` | fire alerts reach every household, role, and registered device through the existing pipeline | Every user and every registered phone is notified. All users' copies are written in one bulk insert. |
 | | a fire in a shared space is broadcast and multiple warnings retain separate unread records | Shared areas alert everyone, and each warning is tracked separately. |
+| | a flame-only alert in a bilik reaches only that bilik's household | A `Fire Detected` alert notifies and pushes only to users of the room's bilik, not neighbours or admins from other biliks, because the IR flame sensor can be set off by ordinary light. |
+| | a flame-only alert in a shared space still reaches everyone | A room with no bilik (e.g. the ruai) has no single owner, so everyone is told. |
+| | a flame-only alert in a bilik nobody is assigned to reaches everyone | With no household to tell, every user is notified, because checking on an unowned room is everyone's responsibility. |
 | | all-user and device queries paginate and Expo requests stay within 100 messages | Large user lists are fetched in pages, notification rows go in bulk inserts of up to 500, and push batches stay within Expo's limit of 100. |
 | | push failures preserve each user's in-app fire notification | If a push fails, the in-app alert is still saved. |
 | | no warnings never create notifications or pushes | No warning means nothing is sent. |
@@ -338,7 +341,7 @@ These were already in the project and use the same sandbox-and-fakes approach.
 | | bulk sync publishes only the newest reading per room | A backlog doesn't flood the app with old readings. |
 | | after an outage, backlog readings synced after the live ones are stored but never streamed | Live readings stream; an hour-old backlog synced afterwards is stored but not shown as current. |
 | | a recent reading older than the last one streamed for its room is not streamed | Streamed readings never go backwards in time. |
-| | a live flame raises one alert per room; backlogged flames raise none | Only a current fire raises an alarm, once per room. |
+| | a live flame raises one alert per room; backlogged flames raise none | Only a current fire raises an alarm, once per room, and it goes only to that room's household. |
 | | the Pi gets its reply once readings are stored, without waiting for the fire alert | A fire alert that never finishes doesn't hold up the Pi's 200 reply, and the alert is still started. |
 | | a failing fire alert never changes the Pi's reply | If raising the alert fails, the Pi still gets 200 with its readings marked synced. |
 | | bulk sync rejects a malformed body and reports database failures as 500 | Bad requests are refused, and a database error tells the Pi to retry. |
@@ -492,8 +495,9 @@ These were already in the project and use Python's `unittest`.
 
 | File | What it checks |
 |---|---|
-| `risk_detection/test_engine.py` | **Risk score:** weights and the Normal, Warning and Critical thresholds, including exact boundary values. Flame forces Critical but keeps the score. Invalid inputs are rejected. **Sensor cache:** waits for all inputs, keeps rooms separate, newest reading wins, old readings expire, bad data doesn't replace good data. **Camera fallback:** 5 disconnects switch to sensor-only scoring and 5 connects switch back. Streaks are counted per room. Duplicate, old and missing messages are handled. |
-| `risk_detection/test_service.py` | MQTT subscription, routing of risk inputs, publishing weighted results to the cloud, and the local alarm turning on at Critical and off when the risk drops. The alarm also works while the cloud is disconnected. |
+| `risk_detection/test_engine.py` | **Risk score:** weights and the Normal, Warning and Critical thresholds, including exact boundary values. Flame forces at least Warning (never Critical by itself, because the IR flame sensor also reacts to ordinary light) but keeps the score. Invalid inputs are rejected. **Sensor cache:** waits for all inputs, keeps rooms separate, newest reading wins, old readings expire, bad data doesn't replace good data. **Camera fallback:** 5 disconnects switch to sensor-only scoring and 5 connects switch back. Streaks are counted per room. Duplicate, old and missing messages are handled. |
+| `risk_detection/test_service.py` | MQTT subscription, routing of risk inputs, publishing weighted results to the cloud, and the local alarm turning on at Critical and off when the risk drops. The alarm also works while the cloud is disconnected. **Immediate evaluation:** only a change in a room's flame value triggers it (not a repeat, a retained or invalid message, or another input); it publishes only that room; it still sounds the alarm with the cloud down, and does nothing without the local broker. |
+| `risk_detection/test_alarm_latency_report.py` | The response-time report pairs each flame trigger with the LED turning on, drops trials where the flame was removed first, ignores repeated flame readings while the LED is on and skips lines that aren't valid MQTT log entries. It prints per-trial engine, device and total times with a median / p95 / max summary. |
 | `yolo_detection/test_inference.py` | Model probabilities aren't softmaxed twice, image normalisation and padding are correct, and the wrong number of output classes is rejected. |
 | `yolo_detection/test_mqtt_output.py` | A disconnected camera doesn't report "no fire", a connected camera includes predictions, and no detections are published as zero. |
 

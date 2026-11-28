@@ -256,6 +256,12 @@ class RiskEngine:
 
         return True
 
+    def latest(self, room_id, source):
+        """The newest cached value for one room input, or None (fresh or not)."""
+        with self.lock:
+            reading = self.rooms.get(str(room_id), {}).get(source)
+            return reading[0] if reading else None
+
 
 
     def evaluate(self):

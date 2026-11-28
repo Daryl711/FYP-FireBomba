@@ -32,7 +32,7 @@ risk_score = 0.6 * flame_detected + 0.4 * anomaly_score
 ```
 
 YOLO has zero weight in this mode. **Five consecutive connected prediction
-messages** restore the normal weights (YOLO 0.3, flame 0.4, anomaly 0.3).
+messages** restore the normal weights (YOLO 0.43, flame 0.37, anomaly 0.2).
 An opposite status resets the streak. Evaluating the cache repeatedly does not
 count as additional frames. Duplicate or older camera timestamps are ignored.
 A gap longer than `RISK_MAX_INPUT_AGE_SECONDS` starts a new streak. Legacy
@@ -42,7 +42,10 @@ restore normal mode. The cloud risk payload includes `mode`, `weights` and
 
 The risk engine subscribes to `firebomba/room/+/yolo`,
 `firebomba/room/+/flame`, and `firebomba/room/+/anomaly`.
-MQTT delivers messages continuously into a per-room cache. Every **5 seconds**,
+MQTT delivers messages continuously into a per-room cache. When a `flame`
+message changes a room's flame value, that room is evaluated straight away and
+its alarm command and risk result are published at once
+(`handle_message` → `publish_room_now`). Every **5 seconds** (the heartbeat),
 the engine reads the latest values and publishes one result per ready room to
 `firebomba/room/<room_id>/risk` on AWS IoT Core with QoS 1 and no retention.
 The backend subscribes to this cloud topic and sends `risk-status` events through
@@ -58,13 +61,20 @@ the engine's severity, including the flame override. Missing, disconnected SSE o
 30-second-old results appear grey with an unavailable/waiting state.
 
 ```text
-risk_score = 0.3 * yolo_confidence + 0.4 * flame_detected + 0.3 * anomaly_score
+risk_score = 0.43 * yolo_confidence + 0.37 * flame_detected + 0.2 * anomaly_score
 ```
 
 - `< 0.45`: `Normal`
 - `0.45 <= score <= 0.75`: `Warning`
 - `> 0.75`: `Critical`
 - `flame_detected == 1` enforces at least `Warning`, preserving the weighted score.
+
+**Flame alone never reaches `Critical`, on purpose.** The IR flame sensor also
+reacts to ordinary light, so a second source must agree before the alarm sounds.
+With `flame_detected == 1`, Critical needs YOLO above about 0.88 in normal mode
+(less if the anomaly score is raised), or an anomaly score above 0.375 in
+sensor-only mode. Holding a lighter at the flame sensor therefore gives
+`Warning` and leaves the alarm off.
 
 YOLO and anomaly inputs must be finite numbers in `[0, 1]`; flame must be `0`
 or `1`. Invalid messages are logged and ignored. Rooms are evaluated independently.
@@ -123,6 +133,89 @@ the previous result. The three core durations are measured as `after - before`:
 input collection, score calculation, and risk classification. The payload also
 contains processing and end-to-end average/minimum/maximum summaries per room.
 The test service does not publish to AWS IoT or the production `/risk` topic.
+It uses its own fixed weights (YOLO 0.3, flame 0.4, anomaly 0.3), not the
+production ones, so use it for timing only, not for checking risk levels.
+
+## Measuring alarm latency
+
+The full alarm path is sensor → Uno → ESP32 → Pi risk engine →
+`alarm/command` → ESP32 → Uno → LED/buzzer. A flame change skips both 5-second
+timers: the ESP32 publishes it at once and the engine evaluates that room as soon
+as it arrives. If the flame is what makes the room Critical, expect about
+0.2–0.5 s. If the camera or anomaly score only agrees after the flame, the room
+turns Critical on the next 5-second heartbeat.
+
+Before this change, the ESP32's 5-second publish interval and the engine's
+5-second tick gave about 0.3 s at best, about 5 s on average and about 10.5 s at
+worst. Keep any results measured then as the "before" set.
+
+The alarm only turns on at `Critical`, so every trial needs a real Critical. A
+lighter at the flame sensor alone is not enough (see above). Use either:
+
+- **The simulator, for repeated trials:** `python -m risk_detection.simulate_critical_fire`.
+  It publishes Critical inputs directly, so it covers Pi → ESP32 → Uno → LED but
+  not the sensors or the ESP32's 5-second publish wait.
+- **Real sensors, for a few confirming runs:** flame plus something the camera
+  classifies as fire, or flame plus smoke or heat near the MQ2 and DHT11 in
+  sensor-only mode. Heating the DHT11 to 55 °C also triggers the Uno's own
+  alarm, so keep the heat away from it when you want to time only the risk engine.
+
+**Flame → LED, from the Pi's MQTT log (one clock, no video needed).** The Uno
+reports each real LED/buzzer change to the ESP32, which publishes it on
+`firebomba/room/<id>/alarm/status` (`{"state":"ON","source":"risk"}` or
+`{"state":"OFF"}`; `source` is `risk`, `sensor` for the Uno's own thresholds, or
+`both`). Record on the Pi:
+
+```bash
+mosquitto_sub -h 127.0.0.1 -u <user> -P <pass> -F '%U %t %p' \
+  -t 'firebomba/room/+/flame' -t 'firebomba/room/+/alarm/command' \
+  -t 'firebomba/room/+/alarm/status' | tee alarm_run.log
+```
+
+Then, from the `raspberry` directory:
+
+```bash
+python -m risk_detection.alarm_latency_report alarm_run.log
+```
+
+It pairs each `flame_detected: 1` with the next `alarm/status` ON and prints,
+per trial and as median / p95 / max:
+
+- **engine:** flame reading arrives → `alarm/command` ON (Pi processing)
+- **device:** `alarm/command` ON → LED on, as reported back by the Uno
+  (includes that report's few-millisecond trip back to the Pi)
+- **total:** flame reading arrives → LED on
+
+Not in the log: the physical flame → first MQTT message (one Uno loop and a
+serial line, about 100–200 ms). State it as a fixed estimate in the report.
+Trials marked `sensor` were set off by the Uno's own thresholds; leave them out
+when timing the risk engine.
+
+**Flame → phone (app open only).** Set `EXPO_PUBLIC_LATENCY_LOG=true` in
+`frontend/.env` and restart the app. Each fire push that reaches the open app
+logs a line like:
+
+```text
+[latency] fire push {"roomId":1,"receivedAt":"2026-11-28T10:00:03.120Z","deliveryMs":850}
+```
+
+`deliveryMs` is backend → phone (from the push's `sentAt`). Flame → phone is
+`receivedAt` minus the flame line's time in `alarm_run.log`. The Pi and the
+phone each set their clock from the network, so expect an error of up to about
+a second; check the Pi with `timedatectl`. With Expo Go the line appears in the
+Metro terminal; with an APK use `adb logcat | grep latency`. With the app in the
+background or closed, Android shows the notification without running app code,
+so those states are not measured.
+
+**Procedure.**
+
+1. Start `python -m mqtt.mqtt` and the logger, and wait until the LED is off.
+2. Trigger the flame and hold it until the LED turns on (and the phone alerts).
+3. Remove the flame and wait until the LED is off again.
+4. Repeat 30–50 times. For the phone, remember the 5-minute `Fire Detected`
+   cooldown per room.
+5. Run one set with the Pi's internet unplugged. The LED times should not
+   change, because the local alarm doesn't depend on AWS IoT.
 
 ## Critical alarms
 
@@ -157,8 +250,9 @@ Flash **both** updated sketches:
 
 On the backend, valid, fresh, nonretained cloud risk messages at `Critical`
 create a `Critical Fire Risk` alert through `AlertNotification.createAlert`.
-This preserves the existing all-user unread notifications, push notifications,
-and in-app alarm behavior. Repeated critical updates and QoS duplicates generate
+This alerts every user (unread notifications, push notifications
+and the in-app alarm). A flame-only `Fire Detected` alert, by contrast, reaches
+only the room's household; see ARCHITECTURE_FLOW.md, "Who gets an alert". Repeated critical updates and QoS duplicates generate
 one alert per room per critical episode; a lower-risk result re-arms the next
 episode. Creation failures retry on the next critical update. Episode tracking
 is in memory and resets when the backend restarts. The existing raw-flame

@@ -148,9 +148,14 @@ void manualControlMessage(char* topic, byte* payload, unsigned int length) {
   }
 }
 
-// Publish timing setup 5 seconds per time publish
+// Publish timing: a full reading every 5 seconds (heartbeat and history),
+// plus straight away when the flame value changes, so a fire does not wait
+// for the next 5-second slot. minFlameEventGap stops a flickering IR flame
+// sensor from flooding the broker.
 unsigned long lastPublishTime = 0;
 const unsigned long publishInterval = 5000;  // 5 seconds
+const unsigned long minFlameEventGap = 250;  // ms between change-triggered publishes
+String lastFlameSent = "";                   // last flame payload published
 
 // Define variables to store the publish messages
 String serialData = "";
@@ -201,6 +206,23 @@ void loop() {
       Serial.println("Data from Arduino:");
       Serial.println(serialData);
       
+      // The Uno reports each LED/buzzer change as Alarm:OFF or Alarm:ON:<source>.
+      if (serialData.startsWith("Alarm:")) {
+        String alarm = serialData.substring(6);
+        alarm.trim();
+        int sep = alarm.indexOf(':');
+        String state = sep < 0 ? alarm : alarm.substring(0, sep);
+        String source = sep < 0 ? "" : alarm.substring(sep + 1);
+
+        String alarmPayload = "{\"state\":\"" + state + "\"";
+        if (source != "") alarmPayload += ",\"source\":\"" + source + "\"";
+        alarmPayload += "}";
+
+        client.publish("firebomba/room/1/alarm/status", alarmPayload.c_str());
+        serialData = "";
+        continue;
+      }
+
       if (serialData.startsWith("WaterPump:")) {
         String pumpState = serialData.substring(10);
         pumpState.trim();
@@ -298,18 +320,21 @@ void loop() {
     }
   }
 
-  // Publish every 5 seconds
+  // Publish every 5 seconds, or straight away when the flame value changes
   unsigned long now = millis();
+  bool flameChanged = flamePayload != "" && flamePayload != lastFlameSent
+                      && now - lastPublishTime >= minFlameEventGap;
 
-  if (now - lastPublishTime >= publishInterval && sensorPayload != "") {
+  if ((now - lastPublishTime >= publishInterval || flameChanged) && sensorPayload != "") {
     lastPublishTime = now;
 
-    Serial.println("Publishing sensor readings to MQTT:");
+    Serial.println(flameChanged ? "Flame changed, publishing now:" : "Publishing sensor readings to MQTT:");
     Serial.println(sensorPayload);
     client.publish("firebomba/room/1/sensor-data", sensorPayload.c_str());
 
     if(flamePayload != ""){
       client.publish("firebomba/room/1/flame", flamePayload.c_str());
+      lastFlameSent = flamePayload;
     }
   }
 

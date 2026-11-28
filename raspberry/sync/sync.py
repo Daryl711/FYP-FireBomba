@@ -27,7 +27,9 @@ BATCH_SIZE = 50
 # Readings this recent are sent ahead of any backlog. Matches the backend's
 # FIRE_ALERT_COOLDOWN_MS: older flame readings no longer raise an alert.
 LIVE_WINDOW_MINUTES = 5
-SYNC_INTERVAL_SECONDS = 10
+# Matches the ESP32's 5 s publish interval, so a reading (and a flame alert)
+# waits at most 5 s here before reaching the backend.
+SYNC_INTERVAL_SECONDS = 5
 MAX_BACKOFF_SECONDS = 60
 REQUEST_TIMEOUT_SECONDS = 5
 # A rejected key will not fix itself; retry slowly until someone updates .env.
@@ -334,7 +336,7 @@ def sync_aggregates():
 
 
 def next_backoff(consecutive_failures):
-    # 10s, 20s, 40s, then capped at 60s.
+    # 5s, 10s, 20s, 40s, then capped at 60s.
     return min(
         SYNC_INTERVAL_SECONDS * (2 ** (consecutive_failures - 1)),
         MAX_BACKOFF_SECONDS,

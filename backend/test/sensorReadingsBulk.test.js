@@ -26,7 +26,7 @@ function setup({
   createAlert = null,
 } = {}) {
   const device = { id: "PI001", roomIds: new Set(deviceRooms) };
-  const calls = { inserted: null, frontend: [], twin: [], alerts: [] };
+  const calls = { inserted: null, frontend: [], twin: [], alerts: [], audiences: [] };
 
   const model = {
     getExistingRoomIds: async (ids) => new Set(ids.filter((id) => rooms.includes(id))),
@@ -43,7 +43,7 @@ function setup({
   const controller = load("controller/syncController.js", {
     "../models/SensorReading": model,
     "../models/AlertNotification": {
-      createAlert: createAlert ?? (async ({ roomId }) => calls.alerts.push(roomId)),
+      createAlert: createAlert ?? (async ({ roomId, audience }) => { calls.alerts.push(roomId); calls.audiences.push(audience); }),
     },
     "../models/SensorAggregate": {},
     "../services/sensorAggregateStream": {},
@@ -195,6 +195,8 @@ test("a live flame raises one alert per room; backlogged flames raise none", asy
   });
 
   assert.deepEqual(calls.alerts, [1]);
+  // Flame-only: the room's household, not the whole longhouse.
+  assert.deepEqual(calls.audiences, ["bilik"]);
 });
 
 test("the Pi gets its reply once readings are stored, without waiting for the fire alert", async () => {

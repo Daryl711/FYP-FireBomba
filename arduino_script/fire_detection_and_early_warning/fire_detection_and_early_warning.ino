@@ -203,11 +203,29 @@ void handleAlertNotification()
   }
 }
 
+// Tells the ESP32 whenever the LED/buzzer actually turns on or off, and which
+// alarm drove it (sensor = the Uno's own thresholds, risk = the Pi's risk
+// engine). The ESP32 publishes it on firebomba/room/1/alarm/status, so
+// response times can be read from the Pi's MQTT log.
+void reportAlarmState()
+{
+  static String lastReported = "";
+  String state = (!fireAlarmActive && !riskAlarmActive) ? "OFF"
+               : (fireAlarmActive && riskAlarmActive) ? "ON:both"
+               : fireAlarmActive ? "ON:sensor" : "ON:risk";
+  if(state == lastReported) return;
+  lastReported = state;
+  Serial.print("Alarm:");
+  Serial.println(state);
+}
+
 // Function for active the fire alarm system
 void activeFireAlarm()
 {
   static bool restartGap = false;
   static unsigned long gapTimer = 0;
+
+  reportAlarmState();
 
   if(!fireAlarmActive && !riskAlarmActive)
   {
