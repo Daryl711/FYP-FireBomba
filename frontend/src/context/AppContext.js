@@ -2114,7 +2114,6 @@ export function AppProvider({ children }) {
       alarmSoundRef.current,
     );
     if (result?.error) console.warn("Push token not saved:", result.error);
-    else console.log("Push token saved");
     setPushRegistered(!result?.error);
     return !result?.error;
   }, []);

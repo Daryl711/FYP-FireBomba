@@ -23,7 +23,10 @@ MQTT_PORT = int(os.getenv("LOCAL_MQTT_PORT", os.getenv("MQTT_PORT", "1883")))
 
 
 DEVICE_ID = "ESP32_ROOM_01"
-BILIK_ID = os.getenv("ROOM_ID", "1")
+# Room this camera watches; must match the ESP32 topic and the database.
+BILIK_ID = os.getenv("ROOM_ID")
+if not BILIK_ID:
+    raise SystemExit("ROOM_ID must be set in raspberry/.env (the camera's room id).")
 TOPIC = f"firebomba/room/{BILIK_ID}/yolo"
 
 INTERVAL = 5.0

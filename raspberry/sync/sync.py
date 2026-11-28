@@ -16,7 +16,8 @@ DEVICE_ID = os.getenv("SYNC_DEVICE_ID")
 DEVICE_KEY = os.getenv("SYNC_DEVICE_KEY")
 
 
-PC_API_BASE = "https://firebomba-mobile-backend.duckdns.org/api/sync"  # Change IP address whenever necessary...
+# Backend sync endpoint, e.g. https://<backend-host>/api/sync
+PC_API_BASE = (os.getenv("SYNC_URL") or "").rstrip("/")
 PC_API = f"{PC_API_BASE}/insert-sensor-readings/bulk"
 AGGREGATE_API = f"{PC_API_BASE}/insert-sensor-aggregates"
 AGGREGATE_RETRY_INTERVAL_SECONDS = 120
@@ -341,6 +342,12 @@ def next_backoff(consecutive_failures):
 
 
 if __name__ == "__main__":
+
+    if not PC_API_BASE:
+        sys.exit(
+            "SYNC_URL must be set in raspberry/.env "
+            "(e.g. SYNC_URL=https://<backend-host>/api/sync)."
+        )
 
     if not (DEVICE_ID and DEVICE_KEY):
         sys.exit(

@@ -202,7 +202,8 @@ AWS_IOT_PORT=8883
 AWS_IOT_ROOT_CA_PATH=certs/AmazonRootCA1.pem
 AWS_IOT_CERTIFICATE_PATH=certs/device-certificate.pem.crt
 AWS_IOT_PRIVATE_KEY_PATH=certs/device-private.pem.key
-# Camera room; match the ESP32 topic and the database's device-to-room mapping
+# Camera room; match the ESP32 topic and the database's device-to-room mapping.
+# Required: the camera service exits at startup without it.
 ROOM_ID=1
 ```
 

@@ -7,16 +7,15 @@
  * TANJU row is ignored, as the twin does not model the tanju. The result has
  * the shape sim.js's defaultLayout() describes.
  *
- * Set the backend address in API_URL below, or open the page with
- * ?api=http://<host>:3000 to override it for one session.
+ * Set the backend address as apiUrl in js/config.js (copy config.example.js),
+ * or open the page with ?api=http://<host>:3000 to override it for one session.
  */
 var FB = FB || {};
 
 (function (FB) {
   "use strict";
 
-  var API_URL = "https://firebomba-mobile-backend.duckdns.org/";
-  // var API_URL = "http://localhost:3000";
+  var API_URL = (FB.config && FB.config.apiUrl) || "";
   var SLOTS = ["dapur", "tidur", "ruang"];
   var FALLBACK_ORDER = ["tidur", "ruang", "dapur"];
 
@@ -84,6 +83,9 @@ var FB = FB || {};
 
   /* Resolves with a layout, rejects with an Error. */
   function load() {
+    if (!apiUrl()) {
+      return Promise.reject(new Error("backend address not set: add apiUrl to js/config.js or open with ?api=..."));
+    }
     var url = apiUrl() + "/api/twin/layout";
     return fetch(url, { cache: "no-store" }).then(function (res) {
       if (!res.ok) throw new Error("backend answered " + res.status);

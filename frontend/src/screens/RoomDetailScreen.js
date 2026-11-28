@@ -471,7 +471,7 @@ export default function RoomDetailScreen({ route, navigation }) {
               isLooping={false}
               useNativeControls={false}
               progressUpdateIntervalMillis={500}
-              onError={(e) => console.log("VIDEO ERROR", e)}
+              onError={(e) => console.warn("Recording playback failed:", e)}
             />
             <View style={styles.recBadge}>
               <View style={styles.recDot} />

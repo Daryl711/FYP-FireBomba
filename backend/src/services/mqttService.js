@@ -10,42 +10,29 @@ const mqttEvents = new EventEmitter();
 const client = mqtt.connect(brokerUrl, mqttConfig);
 
 client.on("connect", () => {
-  console.log("Connected to AWS IoT Core MQTT broker");
+  console.info("Connected to AWS IoT Core MQTT broker");
 
   client.subscribe(
     ["firebomba/room/+/pump/status", "firebomba/room/+/risk"],
     { qos: 1 },
-    (err, granted) => {
+    (err) => {
       if (err) {
         console.error("MQTT subscription error:", err);
-        return;
       }
-
-      console.log("MQTT subscriptions granted:", granted);
     },
   );
 });
 
 client.on("error", (err) => {
-  console.error("========== MQTT ERROR ==========");
-  console.error(err);
+  console.error("MQTT error:", err);
 });
 
 client.on("disconnect", (packet) => {
-  console.log("========== MQTT DISCONNECT ==========");
-  console.log(packet);
+  console.warn("MQTT broker disconnected the client:", packet?.reasonCode);
 });
 
 client.on("offline", () => {
-  console.log("========== MQTT OFFLINE ==========");
-});
-
-client.on("close", () => {
-  console.log("========== MQTT CLOSED ==========");
-});
-
-client.on("reconnect", () => {
-  console.log("========== MQTT RECONNECTING ==========");
+  console.warn("MQTT offline, reconnecting");
 });
 
 client.on("message", (topic, message, packet = {}) => {

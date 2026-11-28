@@ -80,6 +80,16 @@ function auth({ otpLogin = false, users = [ALICE, NO_PHONE], passwords = { "alic
 }
 const challenge = (claims, secret = OTP_SECRET, expiresIn = "10m") => jwt.sign(claims, secret, { expiresIn });
 
+// ---------- Configuration ----------
+
+test("the server refuses to start without OTP_CHALLENGE_SECRET", () => {
+  const anyDependency = new Proxy({}, { has: () => true, get: () => ({}) });
+  assert.throws(
+    () => load("controller/authController.js", anyDependency, { env: {} }),
+    /OTP_CHALLENGE_SECRET must be set/,
+  );
+});
+
 // ---------- Sign up ----------
 
 test("sign up needs a name, email and password", async () => {

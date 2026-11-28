@@ -11,27 +11,28 @@ const { sendOtpSms } = require("../services/smsService");
 const { sendOtpEmail } = require("../services/emailService");
 const { notifyAdminsOfNewUser } = require("../services/newUserAdminAlert");
 
-const JWT_SECRET = process.env.JWT_SECRET || "dev_jwt_secret_change_me";
-const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || "15m";
-const JWT_REFRESH_SECRET =
-  process.env.JWT_REFRESH_SECRET || "dev_refresh_secret_change_me";
-const JWT_REFRESH_EXPIRES_IN = process.env.JWT_REFRESH_EXPIRES_IN || "7d";
-
 const DAY_MS = 24 * 60 * 60 * 1000;
-
 // How long a session survives before the user must type their password again.
 // "Remember me" buys the longer window; biometric unlock happens inside it.
-const SESSION_DAYS_REMEMBERED = Number(process.env.SESSION_DAYS_REMEMBERED || 30);
+const SESSION_DAYS_REMEMBERED = Number(
+  process.env.SESSION_DAYS_REMEMBERED || 30,
+);
 const SESSION_DAYS_DEFAULT = Number(process.env.SESSION_DAYS_DEFAULT || 7);
 
 // Set OTP_LOGIN_ENABLED=true to require a code (email or SMS) after password login.
 // Left off by default so login keeps working for anyone who has not run
 // sql/migration_sms_otp_biometric_supabase.sql or set up SMS yet.
 const OTP_LOGIN_ENABLED = process.env.OTP_LOGIN_ENABLED === "true";
-const OTP_CHALLENGE_SECRET = process.env.OTP_CHALLENGE_SECRET || JWT_SECRET + "_otp";
+// Signs the OTP challenge and password-reset tokens. Required: with a default
+// value anyone could forge a reset token, so the server refuses to start.
+const OTP_CHALLENGE_SECRET = process.env.OTP_CHALLENGE_SECRET;
+if (!OTP_CHALLENGE_SECRET) {
+  throw new Error("OTP_CHALLENGE_SECRET must be set in backend/.env");
+}
 const OTP_CHALLENGE_EXPIRES_IN = "10m";
 
-const { normalisePhone, getByIdentifier: findProfileByIdentifier } = UserProfile;
+const { normalisePhone, getByIdentifier: findProfileByIdentifier } =
+  UserProfile;
 
 // Short-lived token proving "password already checked, OTP still outstanding".
 // Purpose claim stops it being replayed as anything else. `remembered` rides
@@ -112,17 +113,24 @@ const revokeSession = async (session) => {
   }
 };
 
-const revokeSessions = (sessions = []) => Promise.all(sessions.map(revokeSession));
+const revokeSessions = (sessions = []) =>
+  Promise.all(sessions.map(revokeSession));
 
 // Records the ABSOLUTE deadline of a freshly opened Supabase session: 30 days
 // with "remember me", 7 without. /refresh never moves it forward, so the app
 // can unlock with biometrics only until then.
 const openSession = async (session, userId, rememberMe) => {
   const sessionExpiresAt = new Date(
-    Date.now() + (rememberMe ? SESSION_DAYS_REMEMBERED : SESSION_DAYS_DEFAULT) * DAY_MS
+    Date.now() +
+      (rememberMe ? SESSION_DAYS_REMEMBERED : SESSION_DAYS_DEFAULT) * DAY_MS,
   );
 
-  await UserSession.create(sessionIdOf(session.access_token), userId, rememberMe, sessionExpiresAt);
+  await UserSession.create(
+    sessionIdOf(session.access_token),
+    userId,
+    rememberMe,
+    sessionExpiresAt,
+  );
 
   return sessionExpiresAt;
 };
@@ -136,7 +144,13 @@ const toAppUser = (authUser, profile) => ({
 
 // Both login paths (straight through, or after the SMS code) answer with the
 // same shape.
-const loginResponse = (session, authUser, profile, rememberMe, sessionExpiresAt) => ({
+const loginResponse = (
+  session,
+  authUser,
+  profile,
+  rememberMe,
+  sessionExpiresAt,
+) => ({
   message: "Login successful",
   otpRequired: false,
 
@@ -157,26 +171,18 @@ const loginResponse = (session, authUser, profile, rememberMe, sessionExpiresAt)
   sessionExpiresAt: sessionExpiresAt.toISOString(),
 });
 
-const generateTokens = (userId, email, roomId) => {
-  const accessToken = jwt.sign({ userId, email, roomId }, JWT_SECRET, {
-    expiresIn: JWT_EXPIRES_IN,
-  });
-
-  const refreshToken = jwt.sign({ userId }, JWT_REFRESH_SECRET, {
-    expiresIn: JWT_REFRESH_EXPIRES_IN,
-  });
-
-  return { accessToken, refreshToken };
-};
-
 exports.signup = async (req, res) => {
   const { fullName, password } = req.body;
-  const email = String(req.body.email || "").trim().toLowerCase();
+  const email = String(req.body.email || "")
+    .trim()
+    .toLowerCase();
   // Optional; null when blank so the UNIQUE column allows many phone-less users.
   const phone = normalisePhone(String(req.body.phone || "").trim());
 
   if (!fullName || !email || !password) {
-    return res.status(400).json({ error: "Full name, email and password are required" });
+    return res
+      .status(400)
+      .json({ error: "Full name, email and password are required" });
   }
 
   if (phone && !UserProfile.isValidPhone(phone)) {
@@ -222,8 +228,6 @@ exports.signup = async (req, res) => {
 
 exports.login = async (req, res) => {
   try {
-
-    console.log("Did it pass through here?")
     // "identifier" is an email or a phone number; "email" stays accepted so
     // older clients keep working.
     // otpChannel ("email" | "sms") overrides where the code goes.
@@ -284,7 +288,7 @@ exports.login = async (req, res) => {
       const channel = resolveOtpChannel(
         otpChannel,
         profile,
-        String(rawIdentifier).includes("@") ? "email" : "sms"
+        String(rawIdentifier).includes("@") ? "email" : "sms",
       );
 
       // The password was right, so saying why is safe. The session Supabase
@@ -292,7 +296,8 @@ exports.login = async (req, res) => {
       if (await OtpCode.isOverDailyLimit(user.id)) {
         await revokeSessions([session]);
         return res.status(429).json({
-          error: "Too many verification codes sent today, please try again tomorrow",
+          error:
+            "Too many verification codes sent today, please try again tomorrow",
           code: "SMS_DAILY_LIMIT",
         });
       }
@@ -301,7 +306,7 @@ exports.login = async (req, res) => {
         user.id,
         "login",
         destinationFor(channel, profile),
-        { pendingSession: session }
+        { pendingSession: session },
       );
       await revokeSessions(droppedSessions);
 
@@ -329,7 +334,9 @@ exports.login = async (req, res) => {
 
     return res
       .status(200)
-      .json(loginResponse(session, user, profile, remembered, sessionExpiresAt));
+      .json(
+        loginResponse(session, user, profile, remembered, sessionExpiresAt),
+      );
   } catch (err) {
     console.error("Login error:", err);
 
@@ -399,9 +406,10 @@ exports.refresh = async (req, res) => {
     });
 
     if (error || !data?.session) {
-      return res
-        .status(403)
-        .json({ error: "Invalid refresh token", code: "INVALID_REFRESH_TOKEN" });
+      return res.status(403).json({
+        error: "Invalid refresh token",
+        code: "INVALID_REFRESH_TOKEN",
+      });
     }
 
     const { session, user } = data;
@@ -412,9 +420,10 @@ exports.refresh = async (req, res) => {
     // password reset. Either way the user must sign in again.
     if (!stored) {
       await revokeSession(session);
-      return res
-        .status(403)
-        .json({ error: "Invalid refresh token", code: "INVALID_REFRESH_TOKEN" });
+      return res.status(403).json({
+        error: "Invalid refresh token",
+        code: "INVALID_REFRESH_TOKEN",
+      });
     }
 
     // expires_at is the absolute deadline set at password login. Past it the
@@ -473,11 +482,17 @@ exports.logout = async (req, res) => {
 const otpFailureResponse = (res, result) => {
   switch (result.reason) {
     case "expired":
-      return res.status(400).json({ error: "Code expired, please request a new one" });
+      return res
+        .status(400)
+        .json({ error: "Code expired, please request a new one" });
     case "too_many_attempts":
-      return res.status(429).json({ error: "Too many incorrect attempts, please request a new code" });
+      return res.status(429).json({
+        error: "Too many incorrect attempts, please request a new code",
+      });
     case "no_active_code":
-      return res.status(400).json({ error: "No active code, please request one" });
+      return res
+        .status(400)
+        .json({ error: "No active code, please request one" });
     default:
       return res.status(401).json({
         error: "Incorrect code",
@@ -493,14 +508,18 @@ exports.verifyLoginOtp = async (req, res) => {
     const { challengeToken, code } = req.body;
 
     if (!challengeToken || !code) {
-      return res.status(400).json({ error: "Challenge token and code are required" });
+      return res
+        .status(400)
+        .json({ error: "Challenge token and code are required" });
     }
 
     let decoded;
     try {
       decoded = verifyChallengeToken(challengeToken, "login");
     } catch {
-      return res.status(401).json({ error: "Challenge expired, please log in again" });
+      return res
+        .status(401)
+        .json({ error: "Challenge expired, please log in again" });
     }
 
     const result = await OtpCode.verify(decoded.userId, "login", code);
@@ -515,7 +534,9 @@ exports.verifyLoginOtp = async (req, res) => {
     });
 
     if (error || !data?.session) {
-      return res.status(401).json({ error: "Challenge expired, please log in again" });
+      return res
+        .status(401)
+        .json({ error: "Challenge expired, please log in again" });
     }
 
     const { session, user } = data;
@@ -537,7 +558,9 @@ exports.verifyLoginOtp = async (req, res) => {
 
     return res
       .status(200)
-      .json(loginResponse(session, user, profile, remembered, sessionExpiresAt));
+      .json(
+        loginResponse(session, user, profile, remembered, sessionExpiresAt),
+      );
   } catch (error) {
     res.status(500).json({ error: "Server error" });
     console.error(error);
@@ -557,10 +580,15 @@ exports.resendLoginOtp = async (req, res) => {
     try {
       decoded = verifyChallengeToken(challengeToken, "login");
     } catch {
-      return res.status(401).json({ error: "Challenge expired, please log in again" });
+      return res
+        .status(401)
+        .json({ error: "Challenge expired, please log in again" });
     }
 
-    const { inCooldown, retryAfter } = await OtpCode.isInCooldown(decoded.userId, "login");
+    const { inCooldown, retryAfter } = await OtpCode.isInCooldown(
+      decoded.userId,
+      "login",
+    );
     if (inCooldown) {
       return res.status(429).json({
         error: `Please wait ${retryAfter}s before requesting another code`,
@@ -570,7 +598,8 @@ exports.resendLoginOtp = async (req, res) => {
 
     if (await OtpCode.isOverDailyLimit(decoded.userId)) {
       return res.status(429).json({
-        error: "Too many verification codes sent today, please try again tomorrow",
+        error:
+          "Too many verification codes sent today, please try again tomorrow",
         code: "SMS_DAILY_LIMIT",
       });
     }
@@ -589,14 +618,16 @@ exports.resendLoginOtp = async (req, res) => {
       decoded.userId,
       "login",
       destinationFor(channel, profile),
-      { carryPending: true }
+      { carryPending: true },
     );
     await revokeSessions(droppedSessions);
 
     const delivery = await sendOtp(channel, profile, code, "login");
 
     if (!delivery.delivered) {
-      await revokeSessions(await OtpCode.invalidateActive(decoded.userId, "login"));
+      await revokeSessions(
+        await OtpCode.invalidateActive(decoded.userId, "login"),
+      );
       return res.status(502).json({
         error: "Could not send the verification code, please try again",
       });
@@ -627,7 +658,9 @@ exports.forgotPassword = async (req, res) => {
     const rawIdentifier = identifier || phone || email;
 
     if (!rawIdentifier) {
-      return res.status(400).json({ error: "Email or phone number is required" });
+      return res
+        .status(400)
+        .json({ error: "Email or phone number is required" });
     }
 
     const profile = await findProfileByIdentifier(rawIdentifier);
@@ -641,7 +674,7 @@ exports.forgotPassword = async (req, res) => {
     const channel = resolveOtpChannel(
       requestedChannel,
       profile,
-      String(rawIdentifier).includes("@") ? "email" : "sms"
+      String(rawIdentifier).includes("@") ? "email" : "sms",
     );
 
     const { inCooldown } = await OtpCode.isInCooldown(profile.user_id, "reset");
@@ -653,7 +686,7 @@ exports.forgotPassword = async (req, res) => {
     const { code } = await OtpCode.create(
       profile.user_id,
       "reset",
-      destinationFor(channel, profile)
+      destinationFor(channel, profile),
     );
     await sendOtp(channel, profile, code, "reset");
 
@@ -681,7 +714,9 @@ exports.verifyResetOtp = async (req, res) => {
     const rawIdentifier = identifier || phone || email;
 
     if (!rawIdentifier || !code) {
-      return res.status(400).json({ error: "Email or phone and code are required" });
+      return res
+        .status(400)
+        .json({ error: "Email or phone and code are required" });
     }
 
     const profile = await findProfileByIdentifier(rawIdentifier);
@@ -703,7 +738,7 @@ exports.verifyResetOtp = async (req, res) => {
         stamp: await authUpdatedAt(profile.user_id),
       },
       OTP_CHALLENGE_SECRET,
-      { expiresIn: OTP_CHALLENGE_EXPIRES_IN }
+      { expiresIn: OTP_CHALLENGE_EXPIRES_IN },
     );
 
     return res.status(200).json({ message: "Code verified", resetToken });
@@ -719,23 +754,31 @@ exports.resetPassword = async (req, res) => {
     const { resetToken, newPassword } = req.body;
 
     if (!resetToken || !newPassword) {
-      return res.status(400).json({ error: "Reset token and new password are required" });
+      return res
+        .status(400)
+        .json({ error: "Reset token and new password are required" });
     }
 
     if (String(newPassword).length < 8) {
-      return res.status(400).json({ error: "Password must be at least 8 characters" });
+      return res
+        .status(400)
+        .json({ error: "Password must be at least 8 characters" });
     }
 
     let decoded;
     try {
       decoded = verifyChallengeToken(resetToken, "password_reset");
     } catch {
-      return res.status(401).json({ error: "Reset expired, please request a new code" });
+      return res
+        .status(401)
+        .json({ error: "Reset expired, please request a new code" });
     }
 
     // Already used (or the password changed some other way since).
     if (decoded.stamp !== (await authUpdatedAt(decoded.userId))) {
-      return res.status(401).json({ error: "Reset expired, please request a new code" });
+      return res
+        .status(401)
+        .json({ error: "Reset expired, please request a new code" });
     }
 
     const { error } = await supabase.auth.admin.updateUserById(decoded.userId, {
@@ -750,11 +793,11 @@ exports.resetPassword = async (req, res) => {
     // its deadline row, /refresh refuses it.
     await UserSession.deleteByUserId(decoded.userId);
 
-    return res.status(200).json({ message: "Password reset successfully, please log in" });
+    return res
+      .status(200)
+      .json({ message: "Password reset successfully, please log in" });
   } catch (error) {
     res.status(500).json({ error: "Server error" });
     console.error(error);
   }
 };
-
-

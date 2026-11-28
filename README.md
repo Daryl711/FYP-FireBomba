@@ -74,9 +74,9 @@ Install dependencies:
 **❗IMPORTANT:** 
 Please create an .env file that contains the following:
 
-```JWT_SECRET = [some random string]```
+```OTP_CHALLENGE_SECRET = [long random string]```
 
-```JWT_EXPIRES_IN = 15m```
+The server will not start without it. It signs the login-code and password-reset tokens, so keep it private and use the same value for as long as you want existing reset links to keep working.
 
 Then run by using:
 
@@ -95,6 +95,8 @@ The live database is Supabase. Schema changes are in `backend/sql/migrations/` a
 `raspberry/sync/sync.py` sends the Pi's buffered sensor readings to the backend. Run it on the Pi from the `raspberry/` folder:
 
 ```python -m sync.sync```
+
+It needs `SYNC_URL` (the backend's sync endpoint, e.g. `https://<backend-host>/api/sync`) in `raspberry/.env`, plus the device keys below. It exits at startup if any are missing.
 
 - Every 10 s, it sends up to 50 unsynced readings in one request to `/api/sync/insert-sensor-readings/bulk`.
 - If the backend can't be reached, it retries after 10, 20, 40, then at most 60 s.

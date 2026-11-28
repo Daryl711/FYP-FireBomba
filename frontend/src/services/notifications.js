@@ -81,7 +81,6 @@ export const registerForPushNotifications = async () => {
         return data;
       } catch (e) {
         if (attempt === delays.length - 1) throw e;
-        console.log(`Push token attempt ${attempt + 1} failed, retrying...`);
       }
     }
     return null;

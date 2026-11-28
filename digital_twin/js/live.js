@@ -13,8 +13,9 @@
  * ruai is a single communal space, so one reading covers every bay of it.
  *
  * For the cloud source set the backend address in layout.js (or ?api=...).
- * For the Pi source set BROKER_URL below, or open the page with
- * ?broker=ws://<host>:9001 to override it for one session.
+ * For the Pi source set brokerUrl (and mqttPass) in js/config.js (copy
+ * config.example.js), or open the page with ?broker=ws://<host>:9001 to
+ * override it for one session.
  */
 var FB = FB || {};
 
@@ -23,12 +24,13 @@ var FB = FB || {};
 
   var DEFAULT_SOURCE = "cloud";                 // "cloud" | "pi"
   var PLACEHOLDER = "ws://[pi-ipaddress]:9001"; // "not configured" marker, leave as is
-  var BROKER_URL = "ws://100.76.238.23:9001";   // the Pi's address
+  var CONFIG = FB.config || {};
+  var BROKER_URL = CONFIG.brokerUrl || PLACEHOLDER; // the Pi's address, from js/config.js
   /* Read-only broker account (ACL: read firebomba/room/+/sensor-data only).
    * Visible to anyone who opens the page, so never reuse a device login here.
    * Override per session with ?user=...&pass=... */
-  var MQTT_USER = "firebomba";
-  var MQTT_PASS = "";                           // set locally, or open with ?pass=...
+  var MQTT_USER = CONFIG.mqttUser || "firebomba";
+  var MQTT_PASS = CONFIG.mqttPass || "";        // js/config.js, or open with ?pass=...
   var TOPIC = "firebomba/room/+/sensor-data";
   var TOPIC_RE = /^firebomba\/room\/(\d+)\/sensor-data$/;
   var STALE_MS = 15000;                         // sensors publish every 5 s

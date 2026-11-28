@@ -15,7 +15,7 @@ mqttEvents.on("new-reading", async ({ topic, data }) => {
     try {
       await Alert.createAlert(data);
     } catch (error) {
-      console.log(error);
+      console.error("Failed to save MQTT alert:", error);
     }
   }
 });
