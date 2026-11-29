@@ -127,3 +127,19 @@ test("sensor SSE authorizes room access and unsubscribes risk on disconnect", as
   stream.publishRiskStatus(401, risk(0.9, "Critical"));
   assert.equal(res.messages.length, count);
 });
+
+test("getLatestSeverity returns the fresh severity per room, else null", () => {
+  assert.equal(stream.getLatestSeverity(901), null, "no status yet");
+  stream.publishRiskStatus(901, risk(0.8, "Critical"));
+  stream.publishRiskStatus(902, risk(0.1, "Normal"));
+  assert.equal(stream.getLatestSeverity(901), "Critical");
+  assert.equal(stream.getLatestSeverity("902"), "Normal");
+
+  const realNow = Date.now;
+  Date.now = () => realNow() + 31000;
+  try {
+    assert.equal(stream.getLatestSeverity(901), null, "stale status is dropped");
+  } finally {
+    Date.now = realNow;
+  }
+});

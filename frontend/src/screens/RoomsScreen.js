@@ -8,6 +8,7 @@ import {
   RefreshControl,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { COLORS, RADIUS, SPACING, SHADOW } from "../../constants/theme";
 import { useApp } from "../context/AppContext";
@@ -17,6 +18,18 @@ import usePullToRefresh from "../hooks/usePullToRefresh";
 // roomData is an error object (or null) until a fetch succeeds; screens that
 // .map over it use this stable empty list instead.
 const NO_ROOMS = [];
+
+// How often the open tab re-reads the rooms for their live risk level. The
+// backend drops a level after 30s without a fresh one from the Pi.
+const RISK_POLL_MS = 5000;
+
+// Icon per live risk level; null means no fresh status from the Pi.
+const RISK_ICONS = {
+  Critical: { name: "flame", color: COLORS.primary },
+  Warning: { name: "warning", color: COLORS.amber },
+  Normal: { name: "checkmark-circle", color: COLORS.green },
+};
+const NO_RISK_ICON = { name: "ellipse-outline", color: COLORS.text2 };
 
 export default function RoomsScreen({ navigation }) {
   const { bilik, bilikLoading, bilikError, refreshBilik, t } = useApp();
@@ -70,11 +83,30 @@ export default function RoomsScreen({ navigation }) {
       mounted = false;
     };
   }, [bilik?.bilikId, bilikLoading, bilikError, reloadKey]);
-  // const safeCount = rooms.filter((r) => r.status === 'safe').length;
-  // const warnCount = rooms.filter((r) => r.status === 'warning').length;
+  // Keep the risk icons live while this tab is open. A failed poll keeps
+  // the last list; the load above already reports errors.
+  useFocusEffect(
+    useCallback(() => {
+      if (!bilik?.bilikId) return undefined;
+      let active = true;
+      const poll = async () => {
+        const result = await getRoomsByBilik(bilik.bilikId);
+        if (active && Array.isArray(result)) setRoomData(result);
+      };
+      const timer = setInterval(poll, RISK_POLL_MS);
+      return () => {
+        active = false;
+        clearInterval(timer);
+      };
+    }, [bilik?.bilikId]),
+  );
 
-  const safeCount = 1;
-  const warnCount = 2;
+  // Rooms with no fresh risk level are in the total only.
+  const countLevel = (level) =>
+    roomData.filter((room) => room.riskLevel === level).length;
+  const safeCount = countLevel("Normal");
+  const warnCount = countLevel("Warning");
+  const criticalCount = countLevel("Critical");
 
   return (
     <SafeAreaView style={styles.container} edges={["top"]}>
@@ -111,6 +143,7 @@ export default function RoomsScreen({ navigation }) {
             </View>
           )}
           {roomData.map((room) => {
+            const icon = RISK_ICONS[room.riskLevel] ?? NO_RISK_ICON;
             return (
               <TouchableOpacity
                 key={room.roomId}
@@ -126,15 +159,7 @@ export default function RoomsScreen({ navigation }) {
                   <Text style={styles.roomName}>{room.name}</Text>
                   <View style={styles.roomBottom}></View>
                 </View>
-                <Ionicons
-                  name={
-                    room.status === "warning" ? "warning" : "checkmark-circle"
-                  }
-                  size={24}
-                  color={
-                    room.status === "warning" ? COLORS.amber : COLORS.green
-                  }
-                />
+                <Ionicons name={icon.name} size={24} color={icon.color} />
               </TouchableOpacity>
             );
           })}
@@ -164,6 +189,13 @@ export default function RoomsScreen({ navigation }) {
               {warnCount}
             </Text>
             <Text style={styles.footerLbl}>{t("rooms.warnings")}</Text>
+          </View>
+          <View style={styles.footerDivider} />
+          <View style={styles.footerStat}>
+            <Text style={[styles.footerVal, { color: COLORS.primary }]}>
+              {criticalCount}
+            </Text>
+            <Text style={styles.footerLbl}>{t("rooms.critical")}</Text>
           </View>
         </View>
 

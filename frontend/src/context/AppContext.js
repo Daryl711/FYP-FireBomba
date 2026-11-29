@@ -765,6 +765,7 @@ const translations = {
       totalRooms: "Total Rooms",
       safe: "Safe",
       warnings: "Warnings",
+      critical: "Critical",
     },
     alerts: {
       title: "Notifications",
@@ -1297,6 +1298,7 @@ const translations = {
       totalRooms: "Jumlah Bilik",
       safe: "Selamat",
       warnings: "Amaran",
+      critical: "Kritikal",
     },
     alerts: {
       title: "Notifikasi",

@@ -8,14 +8,21 @@ import { TutorialProvider } from './src/components/TutorialTarget';
 // Renders the navigator plus the global first-launch tutorial overlay.
 // Kept as a child of AppProvider so it can read tutorial state from context.
 function AppContent() {
-    const { tutorialVisible, closeTutorial, awaitingAssignment } = useApp();
+    const { tutorialVisible, closeTutorial, awaitingAssignment, roomAssignment } =
+        useApp();
     return (
         <TutorialProvider>
             <AppNavigator />
             {/* The walkthrough points at the main tabs, which the waiting
-                screen doesn't have; it shows once a room is assigned. */}
+                screen doesn't have; it shows once a room is assigned. It also
+                waits for the first room check (roomAssignment === null), or it
+                would flash over the splash before "unassigned" comes back. */}
             <TutorialOverlay
-                visible={tutorialVisible && !awaitingAssignment}
+                visible={
+                    tutorialVisible &&
+                    roomAssignment !== null &&
+                    !awaitingAssignment
+                }
                 onClose={closeTutorial}
             />
         </TutorialProvider>

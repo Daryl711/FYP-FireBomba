@@ -1,6 +1,7 @@
 const Bilik = require("../models/Bilik");
 const SensorReading = require("../models/SensorReading");
 const UserProfile = require("../models/UserProfile");
+const riskStatusStream = require("../services/riskStatusStream");
 
 exports.getBilikData = async (req, res) => {
   try {
@@ -27,7 +28,13 @@ exports.getRoomsByBilik = async (req, res) => {
       return res.status(403).json({ error: "Access denied to this Bilik." });
     }
     const rooms = await Bilik.getRoomsByBilik(bilikId);
-    return res.status(200).json(rooms.map(Bilik.formatRoom));
+    // riskLevel is the live severity from the Pi, null when none is fresh.
+    return res.status(200).json(
+      rooms.map((room) => ({
+        ...Bilik.formatRoom(room),
+        riskLevel: riskStatusStream.getLatestSeverity(room.room_id),
+      })),
+    );
   } catch (error) {
     console.error(error);
     return res
