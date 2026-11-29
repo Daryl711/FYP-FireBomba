@@ -1,5 +1,4 @@
 #include <DHT.h>
-#include <Servo.h>
 
 // Define Sensor and Actuator PIN
 #define LED 13
@@ -12,8 +11,6 @@
 #define RELAY1_PIN 8
 
 DHT dht(DHT_PIN, DHT_TYPE); // Define DHT version 
-Servo flameServo;
-Servo pumpServo;
 
 int flameValue; // Define integer variable for flame
 float tempValue, humidValue; // Define float variable for temperature and humidity
@@ -38,11 +35,6 @@ bool sirenGoingUp = true;
 int sirenCycleCount = 0; // how many sweeps finished
 bool sirenRunning = false; // playing or paused
 unsigned long sirenPauseTimer = 0;
-
-int servoAngle = 0; // Initialise default servo angle
-int servoDirection = 5; // Set the rotate angle as 5 degree
-unsigned long previousServoTime = 0;
-const unsigned long rotateSpeed = 3;  // 10 ms
 
 // Function for get voltage from MQ sensor
 float getVoltage(int adcValue)
@@ -309,41 +301,6 @@ void manualControlWaterPump()
   }
 }
 
-// Function for control the servo motor rotate
-void servoControl(unsigned long currentTime){
-  if(flameValue == 0)
-  {
-    flameServo.write(servoAngle);
-    pumpServo.write(servoAngle);
-  }
-  else
-  {
-    pumpServo.write(0); // return to default angle
-
-    if (currentTime - previousServoTime >= rotateSpeed)
-    {
-      previousServoTime = currentTime;
-      servoAngle += servoDirection;
-
-      // Reach 150°
-      if (servoAngle >= 150)
-      {
-          servoAngle = 150;
-          servoDirection = -5;
-      }
-
-      // Reach 0°
-      if (servoAngle <= 0)
-      {
-          servoAngle = 0;
-          servoDirection = 5;
-      }
-    
-      flameServo.write(servoAngle);
-    }
-  }
-}
-
 // Function to display the sensor readings from flame, DHT22, MQ7 and MQ2 sensor
 void displaySensorReadings(bool flame, int temp, int humid, float smoke, float co){
   // Format for transmit to ESP32
@@ -381,24 +338,15 @@ void setup() {
   pinMode(MQ2_PIN, INPUT);
   pinMode(MQ7_PIN, INPUT);
   pinMode(RELAY1_PIN, OUTPUT);
-  flameServo.attach(9);
-  pumpServo.attach(10);
 
   // Set default relay as off
   digitalWrite(RELAY1_PIN, HIGH); // OFF relay
-
-  // Set default motor angle
-  flameServo.write(servoAngle);
-  pumpServo.write(servoAngle);
 
   // Calibrate the MQ sensors once when the power up
   calibrateMQSensors();
 }
 
 void loop() {
-  // Initialise the run time for servo motor
-  unsigned long runTime = millis();
-
   // Read digital data pin value from flame and DHT11 sensor
   flameValue = digitalRead(FLAME_PIN);
   tempValue = dht.readTemperature();
@@ -417,8 +365,6 @@ void loop() {
   }
 
   activeWaterPump();
-
-  servoControl(runTime);
   activeFireAlarm();
   handleAlertNotification();
   
