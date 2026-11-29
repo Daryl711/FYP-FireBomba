@@ -7,11 +7,12 @@ class RiskCalculationTests(unittest.TestCase):
     def test_weights_and_thresholds(self):
         for inputs, score, level in [
             ((0, 0, 0), 0, "Normal"),
-            ((0.7, 0, 0.7), 0.42, "Normal"),
-            ((0.75, 0, 0.75), 0.45, "Warning"),
-            ((1, 0, 1), 0.6, "Warning"),
-            ((1, 1, 1 / 6), 0.75, "Warning"),
-            ((1, 1, 0.17), 0.751, "Critical"),
+            ((0.7, 0, 0.7), 0.441, "Normal"),
+            ((1, 0, 0.09), 0.448, "Normal"),
+            ((1, 0, 0.1), 0.45, "Warning"),
+            ((1, 0, 1), 0.63, "Warning"),
+            ((0.8, 1, 0.18), 0.75, "Warning"),
+            ((0.8, 1, 0.19), 0.752, "Critical"),
             ((1, 1, 1), 1, "Critical"),
         ]:
             with self.subTest(inputs=inputs):
@@ -20,13 +21,13 @@ class RiskCalculationTests(unittest.TestCase):
                 self.assertEqual(result["risk_level"], level)
 
     def test_exact_upper_boundary(self):
-        result = calculate_risk(0.6, 1, 17 / 30)
+        result = calculate_risk(0.6, 1, 0.61)
         self.assertEqual(result["risk_score"], 0.75)
         self.assertEqual(result["risk_level"], "Warning")
 
     def test_flame_override_preserves_score(self):
         result = calculate_risk(0, 1, 0)
-        self.assertEqual(result["risk_score"], 0.4)
+        self.assertEqual(result["risk_score"], 0.37)
         self.assertEqual(result["risk_level"], "Warning")
 
     def test_invalid_inputs(self):
@@ -104,11 +105,14 @@ class CameraAvailabilityTests(unittest.TestCase):
         return self.engine.evaluate()["1"]
 
     def test_fifth_disconnect_switches_weights_without_a_prediction(self):
+        # Before the fifth disconnect the camera has simply sent no prediction,
+        # so the engine already falls back to the sensors.
         for _ in range(4):
             self.camera("disconnected")
-            self.assertEqual(self.engine.evaluate(), {})
+            self.assertEqual(self.result()["sensor_only_reason"], "camera_no_data")
         self.camera("disconnected")
         result = self.result()
+        self.assertEqual(result["sensor_only_reason"], "camera_disconnected")
         self.assertEqual(result["risk_score"], 0.8)
         self.assertEqual(result["risk_level"], "Critical")
         self.assertEqual(result["mode"], "sensor_only")
@@ -118,7 +122,7 @@ class CameraAvailabilityTests(unittest.TestCase):
         self.camera("connected")
         for _ in range(4):
             self.camera("disconnected")
-            self.assertEqual(self.result()["risk_score"], 0.61)
+            self.assertEqual(self.result()["risk_score"], 0.556)
         self.camera("disconnected")
         self.assertEqual(self.result()["risk_score"], 0.8)
 
@@ -130,7 +134,7 @@ class CameraAvailabilityTests(unittest.TestCase):
             self.assertEqual(self.result()["mode"], "sensor_only")
         self.camera("connected")
         self.assertEqual(self.result()["mode"], "normal")
-        self.assertEqual(self.result()["risk_score"], 0.61)
+        self.assertEqual(self.result()["risk_score"], 0.556)
 
     def test_opposite_status_resets_each_streak(self):
         self.camera("connected")

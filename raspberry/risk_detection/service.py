@@ -68,6 +68,7 @@ def publish_risks(client, engine, alarm_client=None, rooms=None):
             command = {
                 "room_id": room_id,
                 "command": "ON" if result["risk_level"] == "Critical" else "OFF",
+            # "command": "ON" if result["risk_level"] == "Critical" or result.get("flame_detected") == 1 else "OFF",  # TEMP: latency test                
                 "risk_level": result["risk_level"],
                 "timestamp": result["timestamp"],
             }

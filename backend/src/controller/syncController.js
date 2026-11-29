@@ -10,6 +10,7 @@ const FIRE_ALERT_TITLE = "Fire Detected";
 // The Pi syncs a reading every few seconds while a fire burns; one alarm per
 // room per window is enough. Kept in memory, so a restart re-arms it.
 const FIRE_ALERT_COOLDOWN_MS = 5 * 60 * 1000;
+// const FIRE_ALERT_COOLDOWN_MS = 30 * 1000; // TEST ONLY
 const lastFireAlertAt = new Map();
 
 // Readings older than this are history: not streamed live and not a fire
@@ -31,7 +32,11 @@ const raiseFireAlert = async (roomId) => {
   try {
     // Flame-only, so only the room's own household is alerted (IR false
     // alarms); see AlertNotification.createAlert.
-    await Alert.createAlert({ roomId, warningTitles: FIRE_ALERT_TITLE, audience: "bilik" });
+    await Alert.createAlert({
+      roomId,
+      warningTitles: FIRE_ALERT_TITLE,
+      audience: "bilik",
+    });
   } catch (error) {
     // Let the next flame reading retry instead of waiting out the cooldown.
     lastFireAlertAt.delete(roomId);
@@ -121,7 +126,10 @@ exports.insertSensorReadingsBulk = async (req, res) => {
     if (error) {
       rejected.push({ reading_id: reading?.reading_id ?? null, error });
     } else if (!allowed.has(row.room_id)) {
-      rejected.push({ reading_id: row.pi_reading_id, error: notAuthorized(req, row.room_id) });
+      rejected.push({
+        reading_id: row.pi_reading_id,
+        error: notAuthorized(req, row.room_id),
+      });
     } else {
       rows.push(row);
     }
@@ -156,7 +164,10 @@ exports.insertSensorReadingsBulk = async (req, res) => {
     for (const reading of saved) {
       if (!isLive(reading)) continue;
       const current = newestByRoom.get(reading.room_id);
-      if (!current || new Date(reading.timestamp) > new Date(current.timestamp)) {
+      if (
+        !current ||
+        new Date(reading.timestamp) > new Date(current.timestamp)
+      ) {
         newestByRoom.set(reading.room_id, reading);
       }
     }
@@ -172,10 +183,7 @@ exports.insertSensorReadingsBulk = async (req, res) => {
     // outage is history, not a live fire), at most one per room.
     const roomsOnFire = new Set(
       saved
-        .filter(
-          (reading) =>
-            isFlame(reading.flame_detected) && isLive(reading),
-        )
+        .filter((reading) => isFlame(reading.flame_detected) && isLive(reading))
         .map((reading) => reading.room_id),
     );
     // Reply as soon as the readings are stored: this reply is the Pi's

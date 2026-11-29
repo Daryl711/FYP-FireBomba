@@ -61,7 +61,7 @@ class CloudPublicationTests(unittest.TestCase):
             self.service.handle_message(engine, SimpleNamespace(
                 topic="firebomba/room/1/flame", payload=payload, retain=retained,
             ))
-        self.assertEqual(engine.evaluate()["1"]["risk_score"], 0.82)
+        self.assertEqual(engine.evaluate()["1"]["risk_score"], 0.834)
 
     def test_bridge_reuses_clients_and_routes_risk_inputs(self):
         from types import SimpleNamespace
@@ -98,7 +98,7 @@ class CloudPublicationTests(unittest.TestCase):
                 topic=f"firebomba/room/1/{source}", retain=False,
                 payload=json.dumps({field: value}).encode(),
             ))
-        self.assertEqual(bridge.risk_engine.evaluate()["1"]["risk_score"], 0.82)
+        self.assertEqual(bridge.risk_engine.evaluate()["1"]["risk_score"], 0.834)
         self.assertEqual(self.mqtt.Client.call_count, 2)
         bridge.insert_sensor_reading.assert_not_called()
 
@@ -116,7 +116,7 @@ class CloudPublicationTests(unittest.TestCase):
         args, kwargs = client.publish.call_args
         self.assertEqual(args[0], "firebomba/room/1/risk")
         result = json.loads(args[1])
-        self.assertEqual(result["risk_score"], 0.82)
+        self.assertEqual(result["risk_score"], 0.834)
         self.assertEqual(result["risk_level"], "Critical")
         self.assertIn("timestamp", result)
         self.assertEqual(kwargs, {"qos": 1, "retain": False})
