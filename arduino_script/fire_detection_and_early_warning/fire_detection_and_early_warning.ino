@@ -23,6 +23,7 @@ float R0_MQ2 = 10;
 float R0_MQ7 = 10;
 
 bool fireAlarmActive = false;
+bool riskAlarmActive = false; // Independent of sensor thresholds and pump control.
 bool waterPumpActive = false;
 bool fireAlertSent = false; // prevent alert notification send spam
 bool alertNotificationTrigger = false;
@@ -194,13 +195,31 @@ void handleAlertNotification()
   }
 }
 
+// Tells the ESP32 whenever the LED/buzzer actually turns on or off, and which
+// alarm drove it (sensor = the Uno's own thresholds, risk = the Pi's risk
+// engine). The ESP32 publishes it on firebomba/room/1/alarm/status, so
+// response times can be read from the Pi's MQTT log.
+void reportAlarmState()
+{
+  static String lastReported = "";
+  String state = (!fireAlarmActive && !riskAlarmActive) ? "OFF"
+               : (fireAlarmActive && riskAlarmActive) ? "ON:both"
+               : fireAlarmActive ? "ON:sensor" : "ON:risk";
+  if(state == lastReported) return;
+  lastReported = state;
+  Serial.print("Alarm:");
+  Serial.println(state);
+}
+
 // Function for active the fire alarm system
 void activeFireAlarm()
 {
   static bool restartGap = false;
   static unsigned long gapTimer = 0;
 
-  if(!fireAlarmActive)
+  reportAlarmState();
+
+  if(!fireAlarmActive && !riskAlarmActive)
   {
     digitalWrite(LED, LOW);
     noTone(BUZZER);
@@ -274,13 +293,22 @@ String getValue(String data, String key) {
   return data.substring(start, end);
 }
 
-// Function for manual active the water pump through Serial Messages for subscribed topic
+// Receive pump control and risk alarm state from the ESP32's MQTT callback.
 void manualControlWaterPump()
 {
   if(Serial.available())
   {
     String command = Serial.readStringUntil('\n');
     command.trim();
+
+    if(command == "Risk:CRITICAL") {
+      riskAlarmActive = true;
+      return;
+    }
+    if(command == "Risk:CLEAR") {
+      riskAlarmActive = false;
+      return;
+    }
     
     String manualActive = getValue(command, "Pump:");
 
@@ -370,4 +398,3 @@ void loop() {
   
   displaySensorReadings(flameDetected, tempValue, humidValue, smokePPM, coPPM);
 }
-
