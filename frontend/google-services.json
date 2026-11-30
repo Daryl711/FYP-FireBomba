@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "938842443689",
+    "project_id": "fyp-firebomba",
+    "storage_bucket": "fyp-firebomba.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:938842443689:android:b3812330eac48600d67eb8",
+        "android_client_info": {
+          "package_name": "com.jonathanyeo0728.FireBomba"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBgRdOqgk0gWNS-HQUsjD2Q6tS_1lnjDhM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

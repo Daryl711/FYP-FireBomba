@@ -44,5 +44,9 @@ yarn-error.*
 /ios
 /android
 
+
 # Visual Studio / IDE files
 .vscode/
+
+
+fyp-firebomba-firebase-adminsdk-fbsvc-64b1b29944.json

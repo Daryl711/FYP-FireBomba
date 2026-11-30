@@ -16,10 +16,9 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "UIBackgroundModes": [
-          "remote-notification"
-        ]
-      }
+        "UIBackgroundModes": ["remote-notification"]
+      },
+      "bitcode": false
     },
     "android": {
       "adaptiveIcon": {
@@ -27,8 +26,21 @@
         "backgroundColor": "#ffffff"
       },
       "edgeToEdgeEnabled": true,
+      "googleServicesFile": "./google-services.json",
       "predictiveBackGestureEnabled": false,
-      "package": "com.jonathanyeo0728.FireBomba"
+      "package": "com.jonathanyeo0728.FireBomba",
+      "permissions": [
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.CAMERA",
+        "android.permission.INTERNET",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.WAKE_LOCK",
+        "android.permission.BLUETOOTH",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
+      ]
     },
     "androidNavigationBar": {
       "visible": "immersive"
@@ -68,6 +80,12 @@
           "cameraPermission": "Allow FireBomba to take your profile picture."
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "4222c09a-001a-4ecb-8e57-a7ba4eac1f3e"
+      }
+    },
+    "owner": "jonathanyeo0728"
   }
 }
