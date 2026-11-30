@@ -21,7 +21,9 @@
     "mqtt": "^5.15.1",
     "mysql2": "^3.22.0",
     "node-cron": "^4.2.1",
-    "nodemailer": "^10.1.0",
+    "nodemailer": "^10.1.0"
+  },
+  "devDependencies": {
     "nodemon": "^3.1.14"
   }
 }
