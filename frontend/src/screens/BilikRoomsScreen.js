@@ -20,6 +20,7 @@ export default function BilikRoomsScreen({ route, navigation }) {
     bilikLoading,
     bilikError,
     refreshBilik,
+    t,
   } = useApp();
   const bilik = route?.params?.bilik || contextBilik;
   const [rooms, setRooms] = useState([]);

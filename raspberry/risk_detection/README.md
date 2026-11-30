@@ -114,6 +114,21 @@ which creates the backend `Critical Fire Risk` alert. On exit, the script sends
 `raspberry/.env`, and `--broker`, `--port`, `--room`, `--username` and `--password`
 override them. The ESP32 only listens on room `1`.
 
+**Running it with the bridge.** Every simulated input carries `"simulated": true`.
+When one arrives, the risk engine drops that room's real inputs and ignores new ones
+for 5 seconds (`SIMULATION_HOLD_SECONDS` in `engine.py`). Each simulated input
+renews that window. Without this, the ESP32's real `flame_detected: 0` and the
+real camera and anomaly scores would keep pulling the room below Critical. The
+engine would then toggle the alarm ON and OFF, and the backend would create a new
+Critical alert on every recovery. With it, one run gives a steady buzzer and one
+alert. `--interval` must stay below 5 seconds so the window doesn't lapse between
+publishes. On exit, the script sends `{"flame_detected": 0, "simulated": true,
+"simulation_end": true}` to end the simulation at once, then the alarm `OFF`. The
+room then sends no alarm commands until fresh real inputs arrive. With `--keep-on`,
+the window lapses after 5 seconds, and with the bridge running the real inputs
+decide the alarm again. Other rooms are not affected. Results published during a
+simulation carry `"simulated": true`.
+
 ## Standalone latency measurement
 
 For local experiments, run the independent timing engine and service from the

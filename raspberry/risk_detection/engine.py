@@ -38,6 +38,13 @@ CAMERA_ONLY_WEIGHTS = {"yolo": 1.0, "flame": 0.0, "anomaly": 0.0}
 
 CAMERA_STATUS_THRESHOLD = 5
 
+# risk_detection.simulate_critical_fire marks its inputs "simulated": true.
+# Each one keeps the room in simulation for this long; meanwhile the room's
+# real inputs are ignored, so a real flame 0 or a low camera score cannot pull
+# a simulated fire below Critical (which would toggle the alarm and re-arm the
+# backend's Critical alert). The simulator publishes well inside this window.
+SIMULATION_HOLD_SECONDS = 5.0
+
 
 
 
@@ -158,6 +165,8 @@ class RiskEngine:
 
         self.lock = Lock()
 
+        self.simulated_until = {}  # room id -> clock time the simulation ends
+
 
 
     def update(self, topic, payload):
@@ -173,6 +182,8 @@ class RiskEngine:
         if not isinstance(payload, dict):
 
             raise ValueError("Input payload must be a JSON object")
+
+        simulated = payload.get("simulated") is True
 
         field = INPUT_FIELDS[source]
 
@@ -209,10 +220,21 @@ class RiskEngine:
         with self.lock:
 
             now = self.clock()
+            if simulated:
+                if payload.get("simulation_end") is True:
+                    self._end_simulation(room_id)
+                    return True
+                if room_id not in self.simulated_until:
+                    # Drop the real inputs so the first evaluation uses only
+                    # simulated ones, not a mix.
+                    self.rooms.pop(room_id, None)
+                self.simulated_until[room_id] = now + SIMULATION_HOLD_SECONDS
+            elif self._simulation_active(room_id, now):
+                return False  # real input during a simulation
 
             readings = self.rooms.setdefault(room_id, {})
 
-            if source == "yolo":
+            if source == "yolo" and not simulated:
 
                 state = self.camera_states.setdefault(room_id, {
 
@@ -256,6 +278,23 @@ class RiskEngine:
 
         return True
 
+    def _simulation_active(self, room_id, now):
+        """True while room_id is in a simulation. Ends one that has expired.
+        The caller holds the lock."""
+        until = self.simulated_until.get(room_id)
+        if until is None:
+            return False
+        if now < until:
+            return True
+        self._end_simulation(room_id)
+        return False
+
+    def _end_simulation(self, room_id):
+        """Forget a room's simulation and its inputs (only simulated ones were
+        kept), so it waits for fresh real inputs. The caller holds the lock."""
+        self.simulated_until.pop(room_id, None)
+        self.rooms.pop(room_id, None)
+
     def latest(self, room_id, source):
         """The newest cached value for one room input, or None (fresh or not)."""
         with self.lock:
@@ -271,6 +310,10 @@ class RiskEngine:
         with self.lock:
 
             now = self.clock()
+
+            for room_id, until in list(self.simulated_until.items()):
+                if now >= until:
+                    self._end_simulation(room_id)
 
             for room_id, readings in self.rooms.items():
 
@@ -365,6 +408,8 @@ class RiskEngine:
                     else "sensors_no_data" if camera_only else None
 
                 )
+
+                result["simulated"] = room_id in self.simulated_until
 
                 results[room_id] = result
 

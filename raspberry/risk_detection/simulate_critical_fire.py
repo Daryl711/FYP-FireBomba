@@ -18,8 +18,16 @@ Every interval it publishes, for the chosen room:
    so the ESP32 forwards ``Risk:CRITICAL`` to the Uno and the LED and buzzer
    sound even if the bridge is not running.
 
-On exit (duration elapsed or Ctrl+C) it sends ``command: "OFF"`` so the alarm
-does not stay latched, unless ``--keep-on`` is given.
+Every input is marked ``"simulated": true``. While those keep arriving, the
+bridge's risk engine ignores the room's real inputs (the ESP32's flame 0, the
+real camera and anomaly scores), so the room stays Critical: the buzzer holds
+steady and the backend creates one Critical alert, not one per flicker.
+
+On exit (duration elapsed or Ctrl+C) it ends the simulation in the engine and
+sends ``command: "OFF"`` so the alarm does not stay latched, unless
+``--keep-on`` is given. With ``--keep-on`` the engine's simulation lapses
+after a few seconds and, with the bridge running, the room's real inputs then
+decide the alarm again.
 """
 
 import argparse
@@ -31,6 +39,8 @@ from pathlib import Path
 
 import paho.mqtt.client as mqtt
 from dotenv import load_dotenv
+
+from risk_detection.engine import SIMULATION_HOLD_SECONDS
 
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -58,13 +68,27 @@ def input_messages(room_id):
             "source": "simulate_critical_fire",
             "yolo_confidence": CRITICAL_YOLO,
             "timestamp": timestamp,
+            "simulated": True,
         }),
-        (f"firebomba/room/{room_id}/flame", {"flame_detected": CRITICAL_FLAME}),
+        (f"firebomba/room/{room_id}/flame", {
+            "flame_detected": CRITICAL_FLAME,
+            "simulated": True,
+        }),
         (f"firebomba/room/{room_id}/anomaly", {
             "anomaly_score": CRITICAL_ANOMALY,
             "timestamp": timestamp,
+            "simulated": True,
         }),
     ]
+
+
+def end_simulation_message(room_id):
+    """Tells the risk engine to drop the simulated inputs straight away."""
+    return (f"firebomba/room/{room_id}/flame", {
+        "flame_detected": 0,
+        "simulated": True,
+        "simulation_end": True,
+    })
 
 
 def alarm_message(room_id, on):
@@ -105,7 +129,8 @@ def parse_args(argv=None):
     parser.add_argument("--duration", type=float, default=20.0,
                         help="seconds to keep the fire going (0 = until Ctrl+C)")
     parser.add_argument("--interval", type=float, default=1.0,
-                        help="seconds between publishes (keep below the ESP32's 5 s)")
+                        help="seconds between publishes "
+                             f"(below {SIMULATION_HOLD_SECONDS:g} s, the engine's simulation hold)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--alarm-only", action="store_true",
                       help="only send the buzzer/LED command, skip risk-engine inputs")
@@ -120,6 +145,9 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if args.interval <= 0:
         parser.error("--interval must be positive")
+    if args.interval >= SIMULATION_HOLD_SECONDS:
+        # Longer gaps let the engine's simulation lapse between publishes.
+        parser.error(f"--interval must be below {SIMULATION_HOLD_SECONDS:g}")
     if args.duration < 0:
         parser.error("--duration must be zero or positive")
     return args
@@ -162,6 +190,9 @@ def main(argv=None):
             print("\nStopped by user")
 
         if not args.keep_on:
+            if not args.alarm_only:
+                print("Fire over: ending the simulation in the risk engine")
+                publish(client, *end_simulation_message(args.room), args.dry_run)
             print("Fire over: sending alarm OFF")
             publish(client, *alarm_message(args.room, on=False), args.dry_run)
     finally:

@@ -200,6 +200,18 @@ class CloudPublicationTests(unittest.TestCase):
             payload=json.dumps({"anomaly_score": 0.9}).encode(),
         )), "other inputs wait for the tick")
 
+    def test_real_flame_during_a_simulation_does_not_trigger_an_evaluation(self):
+        from types import SimpleNamespace
+        engine = RiskEngine()
+        flame = lambda payload: SimpleNamespace(
+            topic="firebomba/room/1/flame", retain=False, payload=json.dumps(payload).encode())
+        handle = lambda message: self.service.handle_message(engine, message)
+        self.assertEqual(handle(flame({"flame_detected": 1, "simulated": True})), "1")
+        self.assertIsNone(handle(flame({"flame_detected": 0})), "real flame 0 is ignored")
+        self.assertEqual(handle(flame({"flame_detected": 0, "simulated": True,
+                                       "simulation_end": True})), "1")
+        self.assertEqual(engine.evaluate(), {}, "nothing to score: no alarm command")
+
     def test_immediate_evaluation_publishes_only_the_changed_room(self):
         engine = self.critical_engine()
         for source, field, value in [
