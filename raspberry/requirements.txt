@@ -1,0 +1,10 @@
+# Everything the Pi services need. Install from the raspberry/ folder:
+#   pip install -r requirements.txt
+-r risk_detection/requirements.txt
+-r yolo_detection/requirements.txt
+-r anomaly_detection/requirements.txt
+
+# Used by database/conn.py (bridge, sync, cleanup) and sync/sync.py.
+# Not listed in any of the files above.
+mysql-connector-python>=8.0,<10
+requests>=2.28,<3

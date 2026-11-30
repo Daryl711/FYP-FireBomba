@@ -22,12 +22,13 @@ function loadComponent(relativePath, overrides = {}) {
       if (name in overrides) return overrides[name];
       if (name === "react") return React;
       if (name === "react-native") return {
-        ...Object.fromEntries(["View", "Text", "ScrollView", "TouchableOpacity", "ActivityIndicator", "Modal"].map((name) => [name, name])),
+        ...Object.fromEntries(["View", "Text", "ScrollView", "TouchableOpacity", "ActivityIndicator", "Modal", "RefreshControl"].map((name) => [name, name])),
         StyleSheet: { create: (styles) => styles },
       };
       if (name.includes("theme")) return { COLORS: {}, SPACING: {}, RADIUS: {}, SHADOW: {} };
       if (name.includes("safe-area")) return { SafeAreaView: "SafeAreaView" };
       if (name.includes("vector-icons")) return { Ionicons: "Ionicons" };
+      if (name.endsWith("usePullToRefresh")) return { __esModule: true, default: () => ({ refreshing: false, onRefresh() {} }) };
       throw new Error(`Unexpected import: ${name}`);
     },
   });
@@ -100,6 +101,7 @@ test("home reserves a separate emergency row during normal, loading, and error s
   const Home = loadComponent("../src/screens/HomeScreen.js", {
     "../context/AppContext": { useApp: () => context },
     "@react-navigation/native": { useNavigation: () => ({}) },
+    "../components/TutorialTarget": { __esModule: true, default: "TutorialTarget", TutorialScrollView: "ScrollView" },
     "../components/EmergencyCallButton": { __esModule: true, default: "EmergencyCallButton" },
   });
   for (const state of [
@@ -111,8 +113,13 @@ test("home reserves a separate emergency row during normal, loading, and error s
     let renderer;
     act(() => { renderer = create(React.createElement(Home)); });
     const emergency = renderer.root.findByType("EmergencyCallButton");
-    assert.equal(emergency.parent.type, "SafeAreaView", "emergency control must be outside scrollable content");
-    assert.equal(emergency.parent.props.style.flex, 1);
+    let ancestor = emergency.parent;
+    while (ancestor && ancestor.type !== "SafeAreaView") {
+      assert.notEqual(ancestor.type, "ScrollView", "emergency control must be outside scrollable content");
+      ancestor = ancestor.parent;
+    }
+    assert.ok(ancestor, "emergency control must remain in the safe area");
+    assert.equal(ancestor.props.style.flex, 1);
     if (state.bilik) {
       assert.equal(renderer.root.findByType("ScrollView").props.style.flex, 1);
     }

@@ -160,13 +160,13 @@ var FB = FB || {};
       }
     }
 
-    /* the ruai is open to the tanju: posts, not a wall */
+    /* the outer side of the ruai: posts, not a wall */
     var postG = new THREE.CylinderGeometry(0.16, 0.16, 3.0, 6);
     var postM = new THREE.MeshStandardMaterial({ color: 0x3A2F27, roughness: 0.95 });
-    var hasTanju = cells.some(function (c) { return c.kind === "tanju"; });
-    for (var q = 0; hasTanju && q <= cfg.BILIK_COUNT; q++) {
+    var hasRuai = cells.some(function (c) { return c.kind === "ruai"; });
+    for (var q = 0; hasRuai && q <= cfg.BILIK_COUNT; q++) {
       var po = new THREE.Mesh(postG, postM);
-      po.position.set(q * cfg.BILIK_W, PLAT + 1.6, cfg.TANJU_Y);
+      po.position.set(q * cfg.BILIK_W, PLAT + 1.6, cfg.RUAI_Y + cfg.RUAI_D);
       wallGrp.add(po);
     }
     wallGrp.visible = wallsOn;
@@ -180,7 +180,7 @@ var FB = FB || {};
       transparent: true, opacity: 0.34, side: THREE.DoubleSide
     });
     var rise = 2.6;
-    var ROOF_D = cfg.TANJU_Y;
+    var ROOF_D = cfg.RUAI_Y + cfg.RUAI_D;
     var slope = Math.sqrt(Math.pow(ROOF_D / 2, 2) + rise * rise);
 
     var a = new THREE.Mesh(new THREE.BoxGeometry(cfg.TOTAL_W + 2.2, 0.22, slope), mat);

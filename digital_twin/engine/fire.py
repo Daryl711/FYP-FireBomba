@@ -1,10 +1,9 @@
 """Fire behaviour constants for the FireBomba digital twin.
 
-Growth rates follow the standard t-squared fire growth categories used in
-NFPA 72 / ISO 834. Water effectiveness per class reflects the feedback the
-team received at the Western Digital Elevate 2026 showcase: water is the
-correct agent only for Class A, and is actively harmful on cooking oil
-(boilover) and electrical fires (conduction).
+Growth follows the standard t-squared fire growth categories used in
+NFPA 72 / ISO 834. A single fire model is used for every scenario: on the fire
+station's advice, the way a longhouse fire is fought does not depend on its
+class, so fire classes are not modelled.
 """
 
 AMBIENT_C = 28.0        # ambient temperature, degrees C
@@ -13,38 +12,22 @@ SMOKE_THRESHOLD = 38.0  # % obscuration that trips a sensor
 TEMP_THRESHOLD = 57.0   # degrees C that trips a sensor
 ALERT_LAG_S = 2.0       # detection -> push notification
 PUMP_LAG_S = 9.0        # notification -> resident confirms pump
+# after the gas ignites, the front rooms of each other bilik catch at once but
+# the fire takes BACK_LAG_MIN_S..MAX_S to reach the dapur at the back: nearest
+# unit to the origin the least, farthest the most (keep equal to BACK_LAG_* in
+# js/sim.js)
+BACK_LAG_MIN_S = 30.0
+BACK_LAG_MAX_S = 40.0
+GAS_LAG_S = 60.0        # fire reaches the ruai -> built-up gas ignites (keep equal to GAS_LAG in js/sim.js)
 HORIZON_S = 600.0       # default simulation horizon
 
 
-class FireClass:
-    def __init__(self, key, label, standard, growth, peak_c, water, note):
-        self.key = key
-        self.label = label
-        self.standard = standard
-        self.growth = growth        # multiplier on t-squared growth
-        self.peak_c = peak_c        # fully developed temperature
-        self.water = water          # suppression coefficient, negative = harmful
-        self.note = note
-
-
-FIRE_CLASSES = {
-    "A": FireClass(
-        "A", "Timber / ordinary combustible", "Class A",
-        growth=1.00, peak_c=780, water=0.85,
-        note="Water is the correct agent. Cooling and soaking the fuel works.",
-    ),
-    "K": FireClass(
-        "K", "Cooking oil", "Class K / F",
-        growth=1.55, peak_c=950, water=-0.65,
-        note="Water sinks under burning oil and flashes to steam, ejecting the "
-             "oil. The pump makes this fire worse.",
-    ),
-    "C": FireClass(
-        "C", "Electrical", "Class C / E",
-        growth=0.80, peak_c=700, water=0.05,
-        note="Water conducts. Negligible suppression and a live shock hazard.",
-    ),
-}
+# One fire model for every scenario. The fire station attacks a longhouse fire
+# the same way whatever started it, so the simulation no longer distinguishes
+# fire classes: timber-frame growth, peak and water response apply throughout.
+FIRE_GROWTH = 1.00      # multiplier on t-squared growth
+FIRE_PEAK_C = 780.0     # fully developed temperature, degrees C
+FIRE_WATER = 0.85       # suppression coefficient of the pump's water
 
 
 class NozzleMode:
@@ -59,8 +42,7 @@ class NozzleMode:
 NOZZLE_MODES = {
     "direct": NozzleMode(
         "direct", "Direct spray", 1.00, 0.15,
-        "All water on the seat of the fire. Fastest knockdown when the agent "
-        "suits the fire class.",
+        "All water on the seat of the fire. Fastest knockdown.",
     ),
     "perimeter": NozzleMode(
         "perimeter", "Perimeter containment", 0.45, 0.80,

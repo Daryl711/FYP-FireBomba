@@ -22,12 +22,30 @@ Notifications.setNotificationHandler({
   }),
 });
 
+// Response-time testing only: set EXPO_PUBLIC_LATENCY_LOG=true in
+// frontend/.env to log when a fire push reaches the open app. Compare
+// receivedAt with the Pi's MQTT log; deliveryMs is backend -> phone. Only
+// works while the app is open: in the background Android shows the
+// notification without running any app code.
+if (process.env.EXPO_PUBLIC_LATENCY_LOG === "true") {
+  Notifications.addNotificationReceivedListener((notification) => {
+    const { type, roomId, sentAt } = notification.request.content.data ?? {};
+    if (type !== "fire") return;
+    const receivedAt = Date.now();
+    console.info("[latency] fire push", JSON.stringify({
+      roomId,
+      receivedAt: new Date(receivedAt).toISOString(),
+      deliveryMs: typeof sentAt === "number" ? receivedAt - sentAt : null,
+    }));
+  });
+}
+
 const ensureFireChannels = async () => {
   if (Platform.OS !== "android") return;
   for (const { id, pushSound, channelId } of ALARM_SOUNDS) {
     await Notifications.setNotificationChannelAsync(channelId, {
       name: id === "classic" ? "Fire alarm" : `Fire alarm (${id})`,
-      description: "Fire detected in one of your rooms",
+      description: "Fire detected in a monitored room",
       importance: Notifications.AndroidImportance.MAX,
       sound: pushSound,
       // Routed through the alarm stream so it still rings with the ringer silenced.
@@ -81,7 +99,6 @@ export const registerForPushNotifications = async () => {
         return data;
       } catch (e) {
         if (attempt === delays.length - 1) throw e;
-        console.log(`Push token attempt ${attempt + 1} failed, retrying...`);
       }
     }
     return null;

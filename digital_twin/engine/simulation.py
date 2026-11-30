@@ -1,17 +1,16 @@
 """Fire spread, detection and suppression simulation.
 
 This is a parameterised zone model, not a CFD solve. It is intended for
-comparative work -- system on versus off, one fire class versus another --
-rather than absolute prediction. Calibrate the rise rates against a real
+comparative work -- system on versus off, one ignition point versus another
+-- rather than absolute prediction. Calibrate the rise rates against a real
 controlled burn before quoting any figure as measured.
 """
 
-import random
-
 from .fire import (
     AMBIENT_C, IGNITE_C, SMOKE_THRESHOLD, TEMP_THRESHOLD,
-    ALERT_LAG_S, PUMP_LAG_S, HORIZON_S,
-    FIRE_CLASSES, NOZZLE_MODES, WIND_LEVELS,
+    ALERT_LAG_S, PUMP_LAG_S, GAS_LAG_S, BACK_LAG_MIN_S, BACK_LAG_MAX_S,
+    HORIZON_S,
+    FIRE_GROWTH, FIRE_PEAK_C, FIRE_WATER, NOZZLE_MODES, WIND_LEVELS,
 )
 from .longhouse import (
     Longhouse, STATE_SAFE, STATE_BURNING, STATE_BURNT, STATE_SUPPRESSED,
@@ -21,12 +20,11 @@ from .longhouse import (
 class Scenario:
     """A reproducible simulation configuration."""
 
-    def __init__(self, ignition="b2-dapur", fire_class="A", nozzle="direct",
-                 wind=1, system_enabled=True, bilik_count=6, seed=1337,
+    def __init__(self, ignition="b2-dapur", nozzle="direct", wind=1,
+                 system_enabled=True, bilik_count=6, seed=1337,
                  name="unnamed"):
         self.name = name
         self.ignition = ignition
-        self.fire_class = fire_class
         self.nozzle = nozzle
         self.wind = wind
         self.system_enabled = system_enabled
@@ -35,10 +33,10 @@ class Scenario:
 
     @classmethod
     def from_dict(cls, d):
+        # older scenario files may still carry "fire_class"; it is ignored
         return cls(
             name=d.get("name", "unnamed"),
             ignition=d.get("ignition", "b2-dapur"),
-            fire_class=d.get("fire_class", "A"),
             nozzle=d.get("nozzle", "direct"),
             wind=d.get("wind", 1),
             system_enabled=d.get("system_enabled", True),
@@ -50,7 +48,6 @@ class Scenario:
         return {
             "name": self.name,
             "ignition": self.ignition,
-            "fire_class": self.fire_class,
             "nozzle": self.nozzle,
             "wind": self.wind,
             "system_enabled": self.system_enabled,
@@ -63,28 +60,33 @@ class Simulation:
     def __init__(self, scenario):
         self.scenario = scenario
         self.house = Longhouse(scenario.bilik_count)
-        self.fire = FIRE_CLASSES[scenario.fire_class]
         self.nozzle = NOZZLE_MODES[scenario.nozzle]
         self.wind = WIND_LEVELS[scenario.wind]
-        self.rng = random.Random(scenario.seed)
 
         self.t = 0.0
         self.detect_t = None
         self.alert_t = None
         self.pump_t = None
         self.pump_on = False
-        self._boilover_done = False
-        self._shock_logged = False
         self.events = []
+        # the bilik the fire started in, or None for a ruai ignition
+        self.origin_bilik = None
+        self.ruai_t = None          # when fire broke into the ruai
+        self.gas_t = None           # when the ruai gas ignited
 
-        if scenario.ignition in ("ruai", "tanju"):
-            # a communal area is one space: the whole of it catches at once
-            area = self.house.cells_of_place(scenario.ignition)
+        if scenario.ignition == "ruai":
+            # the ruai is one space: the whole of it catches at once, and gas
+            # starts building up straight away
+            area = self.house.cells_of_place("ruai")
+            self.ruai_t = 0.0
             for c in area:
                 self._ignite(c, first=True, quiet=True)
             self._log("critical", f"Ignition - {area[0].label} (whole area)")
+            self._log("warning", "Combustible gas building up in the ruai")
         else:
-            self._ignite(self.house.by_id(scenario.ignition), first=True)
+            origin = self.house.by_id(scenario.ignition)
+            self.origin_bilik = origin.bilik
+            self._ignite(origin, first=True)
 
     # ---------------------------------------------------------------- events
     def _log(self, level, message):
@@ -97,10 +99,50 @@ class Simulation:
         cell.state = STATE_BURNING
         cell.ignited_at = self.t
         cell.temp = max(cell.temp, 320.0)
-        if quiet:
-            return
-        verb = "Ignition" if first else "Fire spread to"
-        self._log("critical", f"{verb} {cell.name}")
+        if not quiet:
+            verb = "Ignition" if first else "Fire spread to"
+            self._log("critical", f"{verb} {cell.name}")
+        if cell.kind == "ruai" and self.ruai_t is None:
+            self.ruai_t = self.t
+            self._log("warning",
+                      "Fire broke into the ruai - combustible gas building up")
+
+    def _back_lag(self, k):
+        """Seconds after the gas ignition before the fire reaches the back of
+        bilik k: BACK_LAG_MIN_S for the unit nearest the origin, rising to
+        BACK_LAG_MAX_S for the farthest. A ruai fire is equally close to every
+        unit, so they all take the midpoint."""
+        if self.origin_bilik is None:
+            return (BACK_LAG_MIN_S + BACK_LAG_MAX_S) / 2
+        o, n = self.origin_bilik, self.house.bilik_count
+        far, d = max(o, n - 1 - o), abs(k - o)
+        if far <= 1:
+            return BACK_LAG_MIN_S
+        return BACK_LAG_MIN_S + (BACK_LAG_MAX_S - BACK_LAG_MIN_S) * (d - 1) / (far - 1)
+
+    def _gas_flash(self):
+        """A burning bilik fills the ruai with unburnt combustible gas.
+        GAS_LAG_S seconds after the fire itself breaks into the ruai that gas
+        ignites: flame runs the full length of the corridor and into the front
+        rooms (ruang, bilik tidur) of every other bilik at once. The dapur at
+        the back of each follows _back_lag() seconds later. Until the gas
+        ignites no other bilik can catch."""
+        self.gas_t = self.t
+        units = set()
+        for c in self.house.cells:
+            other_bilik = (c.place.startswith("bilik-")
+                           and c.bilik != self.origin_bilik)
+            if other_bilik and c.kind == "dapur":
+                if c.state == STATE_SAFE:
+                    c.hold_until = self.t + self._back_lag(c.bilik)
+            elif c.kind == "ruai" or other_bilik:
+                if other_bilik and c.state == STATE_SAFE and c.fuel > 0:
+                    units.add(c.bilik)
+                self._ignite(c, quiet=True)
+        names = ", ".join(f"B{b + 1}" for b in sorted(units))
+        self._log("critical",
+                  "Combustible gas in the ruai ignited - fire flashed along "
+                  "the ruai" + (f" into the front rooms of {names}" if names else ""))
 
     # ------------------------------------------------------------ suppression
     def _apply_suppression(self):
@@ -114,24 +156,9 @@ class Simulation:
             return
         target = max(burning, key=lambda c: c.temp)
 
-        target.suppression = self.fire.water * self.nozzle.on_source
+        target.suppression = FIRE_WATER * self.nozzle.on_source
         for n, _w in target.neighbours:
-            n.suppression = self.fire.water * self.nozzle.on_neighbour
-
-        if self.fire.water < 0 and not self._boilover_done:
-            self._boilover_done = True
-            self._log("critical",
-                      "BOILOVER - water on burning oil ejected fuel and "
-                      "spread the fire")
-            for n, _w in target.neighbours:
-                if self.rng.random() < 0.75:
-                    self._ignite(n)
-
-        if self.fire.key == "C" and not self._shock_logged:
-            self._shock_logged = True
-            self._log("critical",
-                      "HAZARD - water onto a live electrical fire: conduction "
-                      "and shock risk")
+            n.suppression = FIRE_WATER * self.nozzle.on_neighbour
 
     # ------------------------------------------------------------------ step
     def step(self, dt=0.5):
@@ -139,17 +166,22 @@ class Simulation:
         cells = self.house.cells
         gains = [0.0] * len(cells)
         index = {id(c): i for i, c in enumerate(cells)}
+        # other bilik only catch from the ruai gas ignition, never one by one
+        sealed = self.gas_t is None
 
         for c in cells:
             if c.state != STATE_BURNING:
                 continue
-            # burning oil thrown outward by the water jet
-            boost = 1.9 if (self.fire.water < 0 and c.suppression < 0) else 1.0
             for n, edge in c.neighbours:
                 if n.state != STATE_SAFE:
                     continue
+                if (sealed and n.place.startswith("bilik-")
+                        and n.bilik != self.origin_bilik):
+                    continue
+                if n.hold_until is not None:
+                    continue    # back room: the gas fire reaches it on schedule
                 k = (c.coupling * n.coupling * edge
-                     * 0.0075 * self.wind["mult"] * boost)
+                     * 0.0075 * self.wind["mult"])
                 if self.wind["lengthwise"] and n.x > c.x:
                     k *= 1.45
                 shield = max(0.0, n.suppression) * 0.85
@@ -161,16 +193,16 @@ class Simulation:
 
             if c.state == STATE_BURNING:
                 sup = c.suppression
-                burn_mult = (1 - sup * 0.92) if sup > 0 else (1 + abs(sup) * 1.3)
-                peak = self.fire.peak_c * (0.55 + c.fuel_max * 0.45)
-                c.temp += (peak - c.temp) * 0.085 * self.fire.growth * burn_mult * dt
+                burn_mult = (1 - sup * 0.92) if sup > 0 else 1.0
+                peak = FIRE_PEAK_C * (0.55 + c.fuel_max * 0.45)
+                c.temp += (peak - c.temp) * 0.085 * FIRE_GROWTH * burn_mult * dt
                 if sup > 0:
                     c.temp -= sup * 42 * dt
-                c.fuel -= 0.0115 * self.fire.growth * burn_mult * dt
+                c.fuel -= 0.0115 * FIRE_GROWTH * burn_mult * dt
                 c.smoke = min(100.0, c.smoke + (
-                    7.5 * self.fire.growth * burn_mult - (sup * 5 if sup > 0 else 0)
+                    7.5 * FIRE_GROWTH * burn_mult - (sup * 5 if sup > 0 else 0)
                 ) * dt)
-                c.co = min(300.0, c.co + 5.2 * self.fire.growth * burn_mult * dt)
+                c.co = min(300.0, c.co + 5.2 * FIRE_GROWTH * burn_mult * dt)
                 c.humidity = max(12.0, c.humidity - 1.4 * dt)
 
                 if c.fuel <= 0:
@@ -186,11 +218,22 @@ class Simulation:
                             for n, _w in c.neighbours if n.smoke > c.smoke)
                 c.smoke = min(100.0, max(0.0, c.smoke + bleed * dt - 1.1 * dt))
                 c.co = max(0.0, c.co - 1.6 * dt)
-                if c.state == STATE_SAFE and c.temp > IGNITE_C and c.fuel > 0:
+                if (c.state == STATE_SAFE and c.temp > IGNITE_C and c.fuel > 0
+                        and c.hold_until is None):
                     self._ignite(c)
 
             if c.temp < AMBIENT_C:
                 c.temp = AMBIENT_C
+
+        # the gas fire reaches the back of each bilik on its own schedule
+        for c in cells:
+            if c.hold_until is not None and self.t >= c.hold_until:
+                c.hold_until = None
+                self._ignite(c)
+
+        if (self.ruai_t is not None and self.gas_t is None
+                and self.t >= self.ruai_t + GAS_LAG_S):
+            self._gas_flash()
 
         if self.scenario.system_enabled:
             self._run_detection()
@@ -206,7 +249,7 @@ class Simulation:
                     self.detect_t = self.t
                     self._log("warning",
                               f"Sensors tripped in "
-                              f"{c.label if c.kind in ('ruai', 'tanju') else c.name} - "
+                              f"{c.label if c.kind == 'ruai' else c.name} - "
                               f"smoke {c.smoke:.0f}%, {c.temp:.0f}C")
                     break
 
@@ -267,6 +310,8 @@ class Simulation:
             "detection_s": self.detect_t,
             "alert_s": self.alert_t,
             "pump_s": self.pump_t,
+            "ruai_reached_s": self.ruai_t,
+            "gas_ignition_s": self.gas_t,
             "final": final,
             "series": series,
             "events": self.events,

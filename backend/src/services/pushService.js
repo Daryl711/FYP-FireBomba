@@ -35,13 +35,15 @@ const sendAlarmToTokens = async (devices, { title, body, data = {} }) => {
   }
 
   const deadTokens = [];
+  const sentAt = Date.now();
 
   for (const batch of chunk(devices, BATCH_SIZE)) {
     const messages = batch.map(({ token, alarmSound }) => ({
       to: token,
       title,
       body,
-      data,
+      // sentAt (backend clock, ms) lets the app log how long delivery took.
+      data: { ...data, sentAt },
       sound: alarmSoundFor(alarmSound).sound,
       channelId: alarmSoundFor(alarmSound).channelId,
       priority: "high",
