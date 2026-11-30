@@ -33,6 +33,8 @@ body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14p
   font-size:12.5px;font-weight:600;display:none}
 .tog.show{display:block}
 .tog.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+a.navlink{text-decoration:none;white-space:nowrap}
+a.navlink:hover{color:var(--ink);border-color:#463F3B}
 .sysbtn{display:flex;align-items:center;gap:9px;background:var(--panel-2);border:1px solid var(--line);
   border-radius:9px;padding:8px 14px;cursor:pointer;color:var(--ink);font-family:var(--sans);
   font-size:12.5px;font-weight:600}
@@ -76,11 +78,6 @@ body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14p
 .sect h3{font-size:10.5px;font-weight:700;letter-spacing:1.5px;color:var(--ink-3);
   margin-bottom:11px;text-transform:uppercase}
 .row{display:flex;gap:7px;flex-wrap:wrap}
-.chip{flex:1;min-width:0;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;
-  padding:9px 8px;cursor:pointer;color:var(--ink-2);font-family:var(--sans);font-size:12px;
-  font-weight:600;text-align:center;line-height:1.3}
-.chip.on{background:var(--red);border-color:var(--red);color:#fff}
-.chip.on.warn{background:var(--amber);border-color:var(--amber);color:#1A1200}
 .note{font-size:11.5px;line-height:1.5;color:var(--ink-2);margin-top:9px;padding:9px 10px;
   border-radius:8px;background:var(--panel-2);border-left:2px solid var(--line)}
 .note.danger{border-left-color:var(--red);color:#F2B5B1;background:#241110}
@@ -103,11 +100,21 @@ body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14p
 .mrow .k{font-size:12px;color:var(--ink-2)}
 .mrow .v{font-family:var(--mono);font-size:13.5px;font-weight:700}
 
-#log{max-height:150px;overflow-y:auto;display:flex;flex-direction:column;gap:5px}
+/* Event log: its own full-height column beside the stage, sized to read
+   clearly in a screen recording of the simulation. */
+#logSect{width:340px;flex-shrink:0;background:var(--panel);border-left:1px solid var(--line);
+  display:flex;flex-direction:column;min-height:0}
+#logSect h3{font-size:12px;font-weight:700;letter-spacing:1.5px;color:var(--ink-3);
+  text-transform:uppercase;padding:16px 18px 10px;flex-shrink:0}
+#log{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:0 14px 16px}
 #log::-webkit-scrollbar{width:6px}
 #log::-webkit-scrollbar-thumb{background:#2E2A27;border-radius:3px}
-.ev{display:flex;gap:8px;font-size:11.5px;line-height:1.45}
-.ev .ts{font-family:var(--mono);color:var(--ink-3);flex-shrink:0;font-size:11px}
+.ev{display:flex;gap:10px;font-size:14px;line-height:1.4;padding:6px 8px 6px 10px;
+  border-left:3px solid var(--line);border-radius:0 6px 6px 0}
+.ev:first-child{background:var(--panel-2)}
+.ev .ts{font-family:var(--mono);color:var(--ink-3);flex-shrink:0;font-size:13px;padding-top:1px}
+.ev.red{border-left-color:var(--red)} .ev.amber{border-left-color:var(--amber)}
+.ev.green{border-left-color:var(--green)} .ev.blue{border-left-color:#4A9BFF}
 .ev.red .tx{color:#F2A09B} .ev.amber .tx{color:var(--amber)}
 .ev.green .tx{color:#7FE0B4} .ev.blue .tx{color:#9AC7FF}
 .ev .tx{color:var(--ink-2)}
@@ -133,6 +140,7 @@ body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14p
   #main{flex-direction:column}
   #stage{min-height:300px}
   #rail{width:100%;border-left:0;border-top:1px solid var(--line);max-height:46vh}
+  #logSect{width:100%;border-left:0;border-top:1px solid var(--line);max-height:30vh}
   .bigclock .t{font-size:22px}
   #topbar{flex-wrap:wrap;gap:10px}
   #cams.show{flex-wrap:wrap;justify-content:flex-end;max-width:200px}
@@ -167,6 +175,6 @@ body.live .livepill{display:block}
 .livepill.offline,.livepill.setup{color:var(--red);border-color:#50201d;background:#241110}
 #liveSect{display:none}
 body.live #liveSect{display:block}
-body.live #fireSect, body.live #metricsSect, body.live #chartSect,
+body.live #metricsSect, body.live #chartSect,
 body.live #logSect, body.live #sysBtn{display:none}
 body.live #transport{opacity:.4;pointer-events:none}

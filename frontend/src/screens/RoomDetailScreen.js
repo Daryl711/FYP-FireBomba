@@ -1,19 +1,24 @@
-import React, { useState, useEffect, useRef } from "react";
+import TutorialTarget, {
+  TutorialScrollView,
+} from "../components/TutorialTarget";
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import { useFocusEffect } from "@react-navigation/native";
 import { Video } from "expo-av";
 import {
   View,
   Text,
-  ScrollView,
   TouchableOpacity,
   StyleSheet,
   Animated,
   Alert,
+  RefreshControl,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { COLORS, RADIUS, SPACING, SHADOW } from "../../constants/theme";
 import SensorReadingsChart from "../components/SensorReadingsChart";
 import { useApp } from "../context/AppContext";
+import usePullToRefresh from "../hooks/usePullToRefresh";
 import {
   subscribeToSensorReadings,
   getPumpStatus,
@@ -28,7 +33,7 @@ const THRESHOLDS = {
   humidity: 100,
 };
 
-const PI_IP = process.env.EXPO_PUBLIC_RASPBERRY_PI_URL;
+const PUBLIC_API_URL = process.env.EXPO_PUBLIC_API_URL;
 
 function SensorCard({ icon, label, value, unit, fillPct, fillColor }) {
   return (
@@ -125,6 +130,22 @@ export default function RoomDetailScreen({ route, navigation }) {
   const spinAnim = useRef(new Animated.Value(0)).current;
   const pumpPulse = useRef(new Animated.Value(1)).current;
 
+  // Pull down to reload pump and camera status (the live sensor stream
+  // reconnects on its own).
+  const { refreshing, onRefresh } = usePullToRefresh(
+    useCallback(async () => {
+      if (!room?.roomId) return { ok: false };
+      const [pump, camera] = await Promise.all([
+        getPumpStatus(room.roomId),
+        getCameraStatus(room.roomId),
+      ]);
+      if (!pump?.error) setPumpActive(Boolean(pump?.waterPumpStatus));
+      if (!camera?.error) setCameraActive(camera?.cameraStatus === true);
+      return { ok: !pump?.error && !camera?.error };
+    }, [room?.roomId]),
+    t,
+  );
+
   useEffect(() => {
     const fetchPumpStatus = async () => {
       try {
@@ -135,18 +156,29 @@ export default function RoomDetailScreen({ route, navigation }) {
       }
     };
 
-    const fetchCameraStatus = async () => {
-      try {
-        const data = await getCameraStatus();
-        setCameraActive(data.cameraStatus);
-      } catch (err) {
-        console.error("Failed to fetch camera status:", err);
-      }
-    };
-
-    fetchPumpStatus();
-    fetchCameraStatus();
+    if (room?.roomId) fetchPumpStatus();
   }, [room?.roomId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      setCameraActive(false);
+      if (room?.roomId) {
+        getCameraStatus(room.roomId)
+          .then((data) => {
+            if (active)
+              setCameraActive(!data?.error && data?.cameraStatus === true);
+          })
+          .catch((error) =>
+            console.error("Failed to fetch camera status:", error),
+          );
+      }
+      return () => {
+        active = false;
+        setCameraActive(false);
+      };
+    }, [room?.roomId]),
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -185,7 +217,8 @@ export default function RoomDetailScreen({ route, navigation }) {
           }
         },
         (update) => {
-          if (!mounted || String(update.room_id) !== String(room?.roomId)) return;
+          if (!mounted || String(update.room_id) !== String(room?.roomId))
+            return;
           setRisk(update);
           setRiskStreamError(false);
         },
@@ -356,10 +389,15 @@ export default function RoomDetailScreen({ route, navigation }) {
   const smokePct = Math.min((sensors.smoke / THRESHOLDS.smoke) * 100, 100);
   const coPct = Math.min((sensors.co / THRESHOLDS.co) * 100, 100);
   const humidityPct = Math.min(sensors.humidity ?? 0, 100);
-  const riskFresh = risk && String(risk.room_id) === String(room?.roomId) &&
-    !riskStreamError && camTime.getTime() - Date.parse(risk.timestamp) <= 30000;
+  const riskFresh =
+    risk &&
+    String(risk.room_id) === String(room?.roomId) &&
+    !riskStreamError &&
+    camTime.getTime() - Date.parse(risk.timestamp) <= 30000;
   const riskColor = riskFresh
-    ? { Critical: COLORS.primary, Warning: "#C2410C", Normal: "#047857" }[risk.severity]
+    ? { Critical: COLORS.primary, Warning: "#C2410C", Normal: "#047857" }[
+        risk.severity
+      ]
     : COLORS.text2;
   const riskLabel = riskFresh
     ? t(`roomDetail.risk${risk.severity}`)
@@ -410,29 +448,22 @@ export default function RoomDetailScreen({ route, navigation }) {
         />
       </View>
 
-      <View style={styles.riskCard} accessibilityLiveRegion="polite">
-        <View style={[styles.riskSquare, { backgroundColor: riskColor }]}>
-          <Ionicons name="shield-checkmark-outline" size={22} color={COLORS.white} />
-          <Text style={styles.riskScore}>{riskFresh ? risk.score : "—"}</Text>
-          <Text style={styles.riskScale}>/ 100</Text>
-        </View>
-        <View style={styles.riskDetails}>
-          <Text style={styles.riskTitle}>{t("roomDetail.fireRisk")}</Text>
-          <Text style={[styles.riskSeverity, { color: riskColor }]}>{riskLabel}</Text>
-          <Text style={styles.riskMeta}>
-            {riskFresh
-              ? `${t("roomDetail.lastUpdate")}: ${formatTime(new Date(risk.timestamp))}`
-              : t("roomDetail.riskAwaitingUpdate")}
-          </Text>
-        </View>
-      </View>
-
-      <ScrollView showsVerticalScrollIndicator={false}>
-        {cameraActive === 1 && (
-          <View style={styles.cameraBlock}>
+      <TutorialScrollView
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={COLORS.primary}
+            colors={[COLORS.primary]}
+          />
+        }
+      >
+        {cameraActive && (
+          <TutorialTarget id="roomDetail" style={styles.cameraBlock}>
             <Video
               source={{
-                uri: `http://${PI_IP}/hls/mystream.m3u8`,
+                uri: `${PUBLIC_API_URL}/live/room1/index.m3u8`,
               }}
               style={styles.rtcView}
               resizeMode="cover"
@@ -440,16 +471,38 @@ export default function RoomDetailScreen({ route, navigation }) {
               isLooping={false}
               useNativeControls={false}
               progressUpdateIntervalMillis={500}
-              onLoad={() => console.log("VIDEO LOADED")}
-              onError={(e) => console.log("VIDEO ERROR", e)}
+              onError={(e) => console.warn("Recording playback failed:", e)}
             />
             <View style={styles.recBadge}>
               <View style={styles.recDot} />
               <Text style={styles.recText}>REC</Text>
             </View>
             <Text style={styles.camTime}>{formatTime(camTime)}</Text>
-          </View>
+          </TutorialTarget>
         )}
+
+        <View style={styles.riskCard} accessibilityLiveRegion="polite">
+          <View style={[styles.riskSquare, { backgroundColor: riskColor }]}>
+            <Ionicons
+              name="shield-checkmark-outline"
+              size={22}
+              color={COLORS.white}
+            />
+            <Text style={styles.riskScore}>{riskFresh ? risk.score : "—"}</Text>
+            <Text style={styles.riskScale}>/ 100</Text>
+          </View>
+          <View style={styles.riskDetails}>
+            <Text style={styles.riskTitle}>{t("roomDetail.fireRisk")}</Text>
+            <Text style={[styles.riskSeverity, { color: riskColor }]}>
+              {riskLabel}
+            </Text>
+            <Text style={styles.riskMeta}>
+              {riskFresh
+                ? `${t("roomDetail.lastUpdate")}: ${formatTime(new Date(risk.timestamp))}`
+                : t("roomDetail.riskAwaitingUpdate")}
+            </Text>
+          </View>
+        </View>
 
         {sensorError !== null && (
           <View
@@ -470,7 +523,10 @@ export default function RoomDetailScreen({ route, navigation }) {
             !cameraActive ? { marginTop: SPACING.lg } : null,
           ]}
         >
-          <View style={styles.sensorRow}>
+          <TutorialTarget
+            id={cameraActive ? null : "roomDetail"}
+            style={styles.sensorRow}
+          >
             <SensorCard
               icon="thermometer-outline"
               label={t("roomDetail.temperature")}
@@ -489,7 +545,7 @@ export default function RoomDetailScreen({ route, navigation }) {
               fillPct={smokePct}
               fillColor={COLORS.blue}
             />
-          </View>
+          </TutorialTarget>
 
           <View style={styles.sensorRow}>
             <SensorCard
@@ -593,18 +649,20 @@ export default function RoomDetailScreen({ route, navigation }) {
             </View>
           </View>
 
-          <TouchableOpacity
-            style={[styles.pumpBtn, pumpActive && styles.pumpBtnActive]}
-            onPress={handlePumpToggle}
-            activeOpacity={0.85}
-          >
-            <Ionicons name="power" size={18} color={COLORS.white} />
-            <Text style={styles.pumpBtnText}>
-              {pumpActive
-                ? t("roomDetail.deactivatePump")
-                : t("roomDetail.activatePump")}
-            </Text>
-          </TouchableOpacity>
+          <TutorialTarget id="waterPump">
+            <TouchableOpacity
+              style={[styles.pumpBtn, pumpActive && styles.pumpBtnActive]}
+              onPress={handlePumpToggle}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="power" size={18} color={COLORS.white} />
+              <Text style={styles.pumpBtnText}>
+                {pumpActive
+                  ? t("roomDetail.deactivatePump")
+                  : t("roomDetail.activatePump")}
+              </Text>
+            </TouchableOpacity>
+          </TutorialTarget>
 
           <View style={styles.pumpMeta}>
             <View>
@@ -633,7 +691,7 @@ export default function RoomDetailScreen({ route, navigation }) {
         </Animated.View>
 
         <View style={{ height: SPACING.xxl }} />
-      </ScrollView>
+      </TutorialScrollView>
     </SafeAreaView>
   );
 }

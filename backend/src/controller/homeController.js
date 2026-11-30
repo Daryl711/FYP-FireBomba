@@ -1,10 +1,17 @@
 const Bilik = require("../models/Bilik");
 const SensorReading = require("../models/SensorReading");
+const UserProfile = require("../models/UserProfile");
+const riskStatusStream = require("../services/riskStatusStream");
 
 exports.getBilikData = async (req, res) => {
   try {
-    const bilik = await Bilik.getBilikData(req.user.bilikId);
-    return res.status(200).json(bilik);
+    const [bilik, isAdmin] = await Promise.all([
+      Bilik.getBilikData(req.user.bilikId),
+      UserProfile.isAdmin(req.user.userId),
+    ]);
+    // bilikId null means no admin has assigned this account yet; the app
+    // then shows its waiting screen unless isAdmin is true.
+    return res.status(200).json({ ...(bilik ?? { bilikId: null }), isAdmin });
   } catch (error) {
     console.error(error);
     return res.status(500).json({ error: "Server error" });
@@ -21,7 +28,13 @@ exports.getRoomsByBilik = async (req, res) => {
       return res.status(403).json({ error: "Access denied to this Bilik." });
     }
     const rooms = await Bilik.getRoomsByBilik(bilikId);
-    return res.status(200).json(rooms.map(Bilik.formatRoom));
+    // riskLevel is the live severity from the Pi, null when none is fresh.
+    return res.status(200).json(
+      rooms.map((room) => ({
+        ...Bilik.formatRoom(room),
+        riskLevel: riskStatusStream.getLatestSeverity(room.room_id),
+      })),
+    );
   } catch (error) {
     console.error(error);
     return res

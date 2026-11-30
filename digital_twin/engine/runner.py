@@ -3,7 +3,7 @@
 Examples
 --------
     python -m engine.runner --list
-    python -m engine.runner --scenario scenarios/kitchen-oil-boilover.json
+    python -m engine.runner --scenario scenarios/kitchen-timber.json
     python -m engine.runner --scenario scenarios/kitchen-timber.json --compare
     python -m engine.runner --scenario scenarios/kitchen-timber.json \
         --compare --csv out/timber.csv
@@ -16,7 +16,7 @@ import os
 import sys
 
 from .simulation import Scenario, Simulation, compare
-from .fire import FIRE_CLASSES, NOZZLE_MODES, HORIZON_S
+from .fire import NOZZLE_MODES, HORIZON_S
 
 
 def _fmt(seconds):
@@ -41,14 +41,14 @@ def write_csv(path, series):
 
 def print_single(result):
     sc = result["scenario"]
-    fire = FIRE_CLASSES[sc["fire_class"]]
     print(f"\n  Scenario     {sc['name']}")
-    print(f"  Fire class   {fire.standard} - {fire.label}")
     print(f"  Nozzle       {NOZZLE_MODES[sc['nozzle']].label}")
     print(f"  System       {'enabled' if sc['system_enabled'] else 'DISABLED'}")
     print(f"\n  Detection    {_fmt(result['detection_s'])}")
     print(f"  Alert        {_fmt(result['alert_s'])}")
     print(f"  Pump active  {_fmt(result['pump_s'])}")
+    print(f"  Ruai reached {_fmt(result['ruai_reached_s'])}")
+    print(f"  Ruai gas     {_fmt(result['gas_ignition_s'])}")
     f = result["final"]
     print(f"\n  Rooms involved  {f['involved']} / {f['total_cells']}")
     print(f"  Bilik lost      {f['bilik_lost']} / {f['total_bilik']}")
@@ -62,11 +62,8 @@ def print_single(result):
 
 def print_compare(result):
     sc = result["scenario"]
-    fire = FIRE_CLASSES[sc["fire_class"]]
     print(f"\n  Scenario     {sc['name']}")
-    print(f"  Fire class   {fire.standard} - {fire.label}")
-    print(f"  Nozzle       {NOZZLE_MODES[sc['nozzle']].label}")
-    print(f"\n  {fire.note}\n")
+    print(f"  Nozzle       {NOZZLE_MODES[sc['nozzle']].label}\n")
 
     w, wo = result["with_system"], result["without_system"]
     print(f"  Detection    {_fmt(w['detection_s'])}")
@@ -103,13 +100,10 @@ def main(argv=None):
     p.add_argument("--json", help="write the full result to this JSON path")
     p.add_argument("--csv", help="write the time series to this CSV path")
     p.add_argument("--list", action="store_true",
-                   help="list fire classes and nozzle modes, then exit")
+                   help="list nozzle modes, then exit")
     args = p.parse_args(argv)
 
     if args.list:
-        print("\n  Fire classes")
-        for k, f in FIRE_CLASSES.items():
-            print(f"    {k}  {f.standard:<14} water={f.water:+.2f}  {f.label}")
         print("\n  Nozzle modes")
         for k, n in NOZZLE_MODES.items():
             print(f"    {k:<10} source={n.on_source:.2f} "

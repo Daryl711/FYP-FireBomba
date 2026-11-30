@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FireBomba — Unprotected Fire Sim</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Fire-only simulation: the same longhouse and fire model as index.html, but
+     with no FireBomba system installed. Nothing detects, alerts or sprays; the
+     fire runs its natural course. -->
+<div id="app">
+
+  <div id="topbar">
+    <div class="brand">
+      <div class="brand-dot">🔥</div>
+      <div>
+        <div class="brand-txt">FireBomba Digital Twin</div>
+        <div class="brand-sub">SARAWAK LONGHOUSE · UNPROTECTED FIRE SIM</div>
+      </div>
+    </div>
+    <div class="spacer"></div>
+    <div class="seg">
+      <button id="v2d" class="on">2D Plan</button>
+      <button id="v3d">3D View</button>
+    </div>
+    <button class="tog on" id="roofBtn">Roof</button>
+    <button class="tog on" id="wallBtn">Walls</button>
+    <a class="tog show navlink" href="index.html" title="Back to the simulation with FireBomba installed">With FireBomba ↗</a>
+    <span class="sysbtn off"><span class="led"></span><span>No system installed</span></span>
+  </div>
+
+  <div id="main">
+    <div id="stage">
+      <canvas id="c2d"></canvas>
+      <canvas id="gl"></canvas>
+      <div class="stage-tag" id="stageTag">FLOOR PLAN</div>
+      <div id="places"></div>
+      <div class="bigclock"><div class="t" id="clock">00:00</div><div class="l">ELAPSED</div></div>
+      <div class="hint" id="hint">Pick a place above · click a room to set the ignition point</div>
+      <div id="cams">
+        <button data-cam="iso">Overview</button>
+        <button data-cam="ruai">Along ruai</button>
+        <button data-cam="end">End on</button>
+        <button data-cam="top">Top down</button>
+      </div>
+      <div id="glmsg">
+        <div class="glcard">
+          <h4>3D could not start</h4>
+          <p>WebGL is unavailable in this browser. The 2D plan runs the identical simulation and gives the same results.</p>
+          <button id="glback">Back to 2D plan</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="logSect">
+      <h3>Event Log</h3>
+      <div id="log"></div>
+    </div>
+
+    <div id="rail">
+      <div class="sect">
+        <h3>Scenario</h3>
+        <div class="note danger">No sensors, no alert and no pump. The fire burns through its own bilik until it breaks into the ruai, where combustible gas builds up and ignites <span id="gasLag">60</span> seconds later. The front rooms of every other bilik catch at once, and the fire reaches the dapur at the back <span id="backLag">30–40</span> seconds after that. A fire that starts in the ruai builds up gas the same way.</div>
+      </div>
+      <div class="sect">
+        <h3>Room Conditions</h3>
+        <div class="tele-head">
+          <div class="tele-name" id="telName">B3 · Dapur</div>
+          <div class="tele-state" id="telState">SAFE</div>
+        </div>
+        <div class="gauges">
+          <div class="g"><div class="lbl">TEMPERATURE</div><div class="val" id="gT">28<span> °C</span></div><div class="bar"><i id="bT"></i></div></div>
+          <div class="g"><div class="lbl">SMOKE</div><div class="val" id="gS">0<span> %</span></div><div class="bar"><i id="bS"></i></div></div>
+          <div class="g"><div class="lbl">CO</div><div class="val" id="gC">0<span> ppm</span></div><div class="bar"><i id="bC"></i></div></div>
+          <div class="g"><div class="lbl">FLAMES</div><div class="val" id="gF" style="font-size:15px">None</div><div class="bar"><i id="bF"></i></div></div>
+        </div>
+      </div>
+      <div class="sect">
+        <h3>Fire Spread</h3>
+        <div class="mrow"><span class="k">Rooms involved</span><span class="v" id="mRooms">0 / 24</span></div>
+        <div class="mrow"><span class="k">Burning now</span><span class="v" id="mBurning">0</span></div>
+        <div class="mrow"><span class="k">Burnt out</span><span class="v" id="mBurnt">0</span></div>
+        <div class="mrow"><span class="k">Bilik lost</span><span class="v" id="mBilik">0 / 6</span></div>
+      </div>
+      <div class="sect">
+        <h3>Milestones</h3>
+        <div class="mrow"><span class="k">Spreads beyond first room</span><span class="v" id="tSpread">—</span></div>
+        <div class="mrow"><span class="k">Reaches the ruai</span><span class="v" id="tRuai">—</span></div>
+        <div class="mrow"><span class="k">Other bilik catch fire</span><span class="v" id="tNext">—</span></div>
+        <div class="mrow"><span class="k">Half the longhouse involved</span><span class="v" id="tHalf">—</span></div>
+        <div class="mrow"><span class="k">Every bilik involved</span><span class="v" id="tAll">—</span></div>
+      </div>
+      <div class="sect">
+        <h3>Spread Over Time</h3>
+        <canvas id="chart"></canvas>
+        <div class="legend">
+          <span><i style="background:#6E6560"></i>Projected (10 min)</span>
+          <span><i style="background:var(--red)"></i>This run</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="transport">
+    <button class="tbtn primary" id="playBtn">▶ Run</button>
+    <button class="tbtn" id="resetBtn">↺ Reset</button>
+    <div id="track"><i id="trackFill"></i></div>
+    <div class="speed">
+      <button data-sp="1" class="on">1×</button>
+      <button data-sp="4">4×</button>
+      <button data-sp="12">12×</button>
+    </div>
+  </div>
+</div>
+
+<!-- three.js r128 UMD build, pinned for file:// use (see index.html). -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+<!-- Same model and renderers as index.html; only the app shell differs.
+     No live.js / layout.js: this page never talks to sensors or the backend. -->
+<script src="js/sim.js"></script>
+<script src="js/render2d.js"></script>
+<script src="js/render3d.js"></script>
+<script src="js/app-nosystem.js"></script>
+
+</body>
+</html>

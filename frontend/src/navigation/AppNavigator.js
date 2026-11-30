@@ -1,3 +1,4 @@
+import TutorialTarget from "../components/TutorialTarget";
 // src/navigation/AppNavigator.js
 import React from "react";
 import {
@@ -14,6 +15,7 @@ import {
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createMaterialTopTabNavigator } from "@react-navigation/material-top-tabs";
 import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import LoginScreen from "../screens/LoginScreen";
 import SignUpScreen from "../screens/SignUpScreen";
@@ -30,9 +32,15 @@ import SecurityScreen from "../screens/SecurityScreen";
 import PersonalInfoScreen from "../screens/PersonalInfoScreen";
 import NotificationSettingsScreen from "../screens/NotificationSettingsScreen";
 import SystemSettingsScreen from "../screens/SystemSettingsScreen";
+import FireSafetyModulesScreen from "../screens/FireSafetyModulesScreen";
+import FireSafetyModuleDetailScreen from "../screens/FireSafetyModuleDetailScreen";
+import FireSafetyChecklistScreen from "../screens/FireSafetyChecklistScreen";
+import FireSafetyQuizScreen from "../screens/FireSafetyQuizScreen";
 import UnlockScreen from "../screens/UnlockScreen";
+import PendingAssignmentScreen from "../screens/PendingAssignmentScreen";
 
 import { useApp } from "../context/AppContext";
+import { navigationRef } from "./navigationRef";
 import { COLORS } from "../../constants/theme";
 
 const Tab = createMaterialTopTabNavigator();
@@ -111,6 +119,10 @@ function ProfileStack() {
         component={NotificationSettingsScreen}
       />
       <ProfileStackNav.Screen name="SystemSettings" component={SystemSettingsScreen} />
+      <ProfileStackNav.Screen name="FireSafetyModules" component={FireSafetyModulesScreen} />
+      <ProfileStackNav.Screen name="FireSafetyModuleDetail" component={FireSafetyModuleDetailScreen} />
+      <ProfileStackNav.Screen name="FireSafetyChecklist" component={FireSafetyChecklistScreen} />
+      <ProfileStackNav.Screen name="FireSafetyQuiz" component={FireSafetyQuizScreen} />
     </ProfileStackNav.Navigator>
   );
 }
@@ -164,27 +176,28 @@ function SwipeTabBar({ state, descriptors, navigation }) {
         };
 
         return (
-          <Pressable
-            key={route.key}
-            onPress={onPress}
-            style={tabBar.item}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: focused }}
-          >
-            <View style={{ position: "relative" }}>
-              <Ionicons
-                name={focused ? activeIcon : inactiveIcon}
-                size={22}
-                color={color}
-              />
-              {route.name === "Notifications" && (
-                <TabBadge count={unreadCount} />
-              )}
-            </View>
-            <Text style={[tabBar.label, { color }]}>
-              {descriptors[route.key].options.tabBarLabel}
-            </Text>
-          </Pressable>
+          <TutorialTarget key={route.key} id={`tab-${route.name}`} style={{ flex: 1 }}>
+            <Pressable
+              onPress={onPress}
+              style={tabBar.item}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: focused }}
+            >
+              <View style={{ position: "relative" }}>
+                <Ionicons
+                  name={focused ? activeIcon : inactiveIcon}
+                  size={22}
+                  color={color}
+                />
+                {route.name === "Notifications" && (
+                  <TabBadge count={unreadCount} />
+                )}
+              </View>
+              <Text style={[tabBar.label, { color }]}>
+                {descriptors[route.key].options.tabBarLabel}
+              </Text>
+            </Pressable>
+          </TutorialTarget>
         );
       })}
     </View>
@@ -246,12 +259,55 @@ function MainTabs() {
 // Which screens exist is derived from auth state rather than navigated to, so
 // the app moves on its own when a session is unlocked or expires - including
 // the 30/7-day auto-logout, which can fire while the app is already open.
+const formatTime = (ms) => {
+  const date = new Date(ms);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
+// One banner over every screen explaining why data may be out of date:
+// "offline" when NetInfo sees no internet, otherwise "couldn't update" when
+// polling keeps failing on a slow connection. Never both at once.
+function ConnectionBanner() {
+  const { t, isOnline, dataStale, token } = useApp();
+  const insets = useSafeAreaInsets();
+
+  let icon;
+  let message;
+  if (!isOnline) {
+    icon = "cloud-offline-outline";
+    message = t("common.offlineBanner");
+  } else if (token && dataStale) {
+    icon = "time-outline";
+    message =
+      dataStale.lastUpdatedAt != null
+        ? t("common.staleBanner", { time: formatTime(dataStale.lastUpdatedAt) })
+        : t("common.staleBannerNoTime");
+  } else {
+    return null;
+  }
+
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityRole="alert"
+      style={[offlineBanner.container, { top: insets.top + 4 }]}
+    >
+      <Ionicons name={icon} size={16} color={COLORS.text} />
+      <Text style={offlineBanner.text}>{message}</Text>
+    </View>
+  );
+}
+
 export default function AppNavigator() {
-  const { authReady, token, needsUnlock } = useApp();
+  const { authReady, token, needsUnlock, roomAssignment, awaitingAssignment } =
+    useApp();
 
   // Held until the stored session has been read, otherwise the login screen
-  // flashes before the unlock screen replaces it.
-  if (!authReady) {
+  // flashes before the unlock screen replaces it. After sign-in, also held
+  // until the first room check answers, so an unassigned user doesn't see
+  // Home flash before the waiting screen (a failed check lets the app in).
+  if (!authReady || (token && roomAssignment === null)) {
     return (
       <View style={splash.container}>
         <ActivityIndicator size="large" color={COLORS.primary} />
@@ -260,9 +316,24 @@ export default function AppNavigator() {
   }
 
   return (
-    <NavigationContainer>
+    <>
+    <NavigationContainer ref={navigationRef}>
       <RootStack.Navigator screenOptions={{ headerShown: false }}>
-        {token ? (
+        {token && awaitingAssignment ? (
+          // No bilik or rooms yet: only the waiting screen and the fire
+          // safety modules, which don't depend on a room. Once an admin
+          // assigns the account, the next check swaps in the main app.
+          <>
+            <RootStack.Screen
+              name="PendingAssignment"
+              component={PendingAssignmentScreen}
+            />
+            <RootStack.Screen name="FireSafetyModules" component={FireSafetyModulesScreen} />
+            <RootStack.Screen name="FireSafetyModuleDetail" component={FireSafetyModuleDetailScreen} />
+            <RootStack.Screen name="FireSafetyChecklist" component={FireSafetyChecklistScreen} />
+            <RootStack.Screen name="FireSafetyQuiz" component={FireSafetyQuizScreen} />
+          </>
+        ) : token ? (
           <RootStack.Screen name="Main" component={MainTabs} />
         ) : needsUnlock ? (
           <RootStack.Screen name="Unlock" component={UnlockScreen} />
@@ -281,8 +352,33 @@ export default function AppNavigator() {
         )}
       </RootStack.Navigator>
     </NavigationContainer>
+    <ConnectionBanner />
+    </>
   );
 }
+
+const offlineBanner = StyleSheet.create({
+  container: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    backgroundColor: COLORS.amber,
+  },
+  text: {
+    flexShrink: 1,
+    color: COLORS.text,
+    fontSize: 13,
+    fontWeight: "600",
+    textAlign: "center",
+  },
+});
 
 const splash = StyleSheet.create({
   container: {

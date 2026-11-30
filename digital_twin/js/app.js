@@ -16,7 +16,7 @@ var FB = FB || {};
 
   /* ------------------------------------------------------------- state */
   var scenario = {
-    ignition: "b2-dapur", fire: "A", nozzle: "direct", wind: 1, system: true
+    ignition: "b2-dapur", nozzle: "direct", wind: 1, system: true
   };
   var sim = new FB.Sim(scenario);
   var base = FB.baseline(scenario);
@@ -156,12 +156,6 @@ var FB = FB || {};
     $("log").innerHTML = html;
   }
 
-  function syncNotes() {
-    var f = FB.FIRE[scenario.fire];
-    $("fireNote").className = "note " + f.tone;
-    $("fireNote").innerHTML = "<b>" + f.cls + " — " + f.label + ".</b> " + f.note;
-  }
-
   function rebuild() {
     sim = new FB.Sim(scenario);
     base = FB.baseline(scenario);
@@ -221,8 +215,8 @@ var FB = FB || {};
     if (pc.place !== place) { place = pc.place; markPlaceBar(); }
     /* before the clock starts, clicking also moves the ignition point */
     if (mode === "sim" && !running && sim.t === 0) {
-      /* ruai and tanju are one communal space: the whole area ignites */
-      scenario.ignition = (pc.kind === "ruai" || pc.kind === "tanju") ? pc.place : id;
+      /* the ruai is one communal space: the whole area ignites */
+      scenario.ignition = pc.kind === "ruai" ? pc.place : id;
       rebuild();
     }
     syncTelemetry();
@@ -290,7 +284,7 @@ var FB = FB || {};
       var n = layout.bilik.length, r = layout.roomIds.length;
       layoutNote = "Database · " + n + " bilik, " + r + " rooms";
       if (layout.warnings.length) layoutNote += " (" + layout.warnings.length + " skipped)";
-      adopt(new FB.Sim({ ignition: "b0-dapur", fire: "A", nozzle: "direct", wind: 1, system: false }, layout));
+      adopt(new FB.Sim({ ignition: "b0-dapur", nozzle: "direct", wind: 1, system: false }, layout));
     }).catch(function (err) {
       if (token !== modeToken || mode !== "live") return;
       layoutNote = "Default plan · " + (err && err.message ? err.message : "backend unreachable");
@@ -391,12 +385,6 @@ var FB = FB || {};
       rebuild();
     };
 
-    group("data-fire", function (b) {
-      if (b.dataset.fire !== "A") b.classList.add("warn");
-      scenario.fire = b.dataset.fire;
-      syncNotes();
-      rebuild();
-    });
     group("data-sp", function (b) { speed = +b.dataset.sp; });
 
     $("v2d").onclick = function () { setView("2d"); };
@@ -471,7 +459,6 @@ var FB = FB || {};
     FB.Render2D.init($("c2d"));
     buildPlaceBar();
     wireControls();
-    syncNotes();
     syncTelemetry();
     syncMetrics();
     drawChart();

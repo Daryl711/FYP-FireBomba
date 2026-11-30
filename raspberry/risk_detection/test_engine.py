@@ -1,17 +1,18 @@
 import unittest
 
-from risk_detection.engine import RiskEngine, calculate_risk
+from risk_detection.engine import SIMULATION_HOLD_SECONDS, RiskEngine, calculate_risk
 
 
 class RiskCalculationTests(unittest.TestCase):
     def test_weights_and_thresholds(self):
         for inputs, score, level in [
             ((0, 0, 0), 0, "Normal"),
-            ((0.7, 0, 0.7), 0.42, "Normal"),
-            ((0.75, 0, 0.75), 0.45, "Warning"),
-            ((1, 0, 1), 0.6, "Warning"),
-            ((1, 1, 1 / 6), 0.75, "Warning"),
-            ((1, 1, 0.17), 0.751, "Critical"),
+            ((0.7, 0, 0.7), 0.441, "Normal"),
+            ((1, 0, 0.09), 0.448, "Normal"),
+            ((1, 0, 0.1), 0.45, "Warning"),
+            ((1, 0, 1), 0.63, "Warning"),
+            ((0.8, 1, 0.18), 0.75, "Warning"),
+            ((0.8, 1, 0.19), 0.752, "Critical"),
             ((1, 1, 1), 1, "Critical"),
         ]:
             with self.subTest(inputs=inputs):
@@ -20,13 +21,13 @@ class RiskCalculationTests(unittest.TestCase):
                 self.assertEqual(result["risk_level"], level)
 
     def test_exact_upper_boundary(self):
-        result = calculate_risk(0.6, 1, 17 / 30)
+        result = calculate_risk(0.6, 1, 0.61)
         self.assertEqual(result["risk_score"], 0.75)
         self.assertEqual(result["risk_level"], "Warning")
 
     def test_flame_override_preserves_score(self):
         result = calculate_risk(0, 1, 0)
-        self.assertEqual(result["risk_score"], 0.4)
+        self.assertEqual(result["risk_score"], 0.37)
         self.assertEqual(result["risk_level"], "Warning")
 
     def test_invalid_inputs(self):
@@ -104,11 +105,14 @@ class CameraAvailabilityTests(unittest.TestCase):
         return self.engine.evaluate()["1"]
 
     def test_fifth_disconnect_switches_weights_without_a_prediction(self):
+        # Before the fifth disconnect the camera has simply sent no prediction,
+        # so the engine already falls back to the sensors.
         for _ in range(4):
             self.camera("disconnected")
-            self.assertEqual(self.engine.evaluate(), {})
+            self.assertEqual(self.result()["sensor_only_reason"], "camera_no_data")
         self.camera("disconnected")
         result = self.result()
+        self.assertEqual(result["sensor_only_reason"], "camera_disconnected")
         self.assertEqual(result["risk_score"], 0.8)
         self.assertEqual(result["risk_level"], "Critical")
         self.assertEqual(result["mode"], "sensor_only")
@@ -118,7 +122,7 @@ class CameraAvailabilityTests(unittest.TestCase):
         self.camera("connected")
         for _ in range(4):
             self.camera("disconnected")
-            self.assertEqual(self.result()["risk_score"], 0.61)
+            self.assertEqual(self.result()["risk_score"], 0.556)
         self.camera("disconnected")
         self.assertEqual(self.result()["risk_score"], 0.8)
 
@@ -130,7 +134,7 @@ class CameraAvailabilityTests(unittest.TestCase):
             self.assertEqual(self.result()["mode"], "sensor_only")
         self.camera("connected")
         self.assertEqual(self.result()["mode"], "normal")
-        self.assertEqual(self.result()["risk_score"], 0.61)
+        self.assertEqual(self.result()["risk_score"], 0.556)
 
     def test_opposite_status_resets_each_streak(self):
         self.camera("connected")
@@ -210,6 +214,92 @@ class CameraAvailabilityTests(unittest.TestCase):
                 self.assertEqual(result["risk_score"], score)
                 self.assertEqual(result["risk_level"], severity)
         self.assertEqual(calculate_risk(0, 0, 1, sensor_only=True)["risk_level"], "Normal")
+
+
+
+class SimulationOverrideTests(unittest.TestCase):
+    """simulate_critical_fire marks inputs simulated; real ones must not mix in."""
+
+    def setUp(self):
+        self.now = 100.0
+        self.engine = RiskEngine(clock=lambda: self.now)
+
+    def feed(self, room="1", yolo=0, flame=0, anomaly=0, **extra):
+        for source, field, value in [
+            ("yolo", "yolo_confidence", yolo),
+            ("flame", "flame_detected", flame),
+            ("anomaly", "anomaly_score", anomaly),
+        ]:
+            self.engine.update(f"firebomba/room/{room}/{source}", {field: value, **extra})
+
+    def simulate(self, room="1"):
+        self.feed(room, yolo=0.95, flame=1, anomaly=0.95, simulated=True)
+
+    def level(self, room="1"):
+        return self.engine.evaluate()[room]["risk_level"]
+
+    def test_real_inputs_are_ignored_while_simulating(self):
+        self.feed()
+        self.assertEqual(self.level(), "Normal")
+        self.simulate()
+        self.assertEqual(self.level(), "Critical")
+        self.assertTrue(self.engine.evaluate()["1"]["simulated"])
+        # The ESP32's flame 0 and the real camera/anomaly scores keep arriving.
+        self.assertFalse(self.engine.update("firebomba/room/1/flame", {"flame_detected": 0}))
+        self.feed()
+        self.assertEqual(self.engine.latest("1", "flame"), 1)
+        self.assertEqual(self.level(), "Critical")
+
+    def test_real_inputs_are_dropped_when_a_simulation_starts(self):
+        self.feed(yolo=0, flame=0, anomaly=0)
+        self.engine.update("firebomba/room/1/flame", {"flame_detected": 1, "simulated": True})
+        self.assertIsNone(self.engine.latest("1", "anomaly"), "no real reading mixed in")
+
+    def test_each_simulated_input_renews_the_hold(self):
+        self.simulate()
+        for _ in range(5):
+            self.now += SIMULATION_HOLD_SECONDS - 1
+            self.simulate()
+            self.feed()
+            self.assertEqual(self.level(), "Critical")
+
+    def test_lapsed_simulation_drops_its_inputs_and_returns_to_real_ones(self):
+        self.simulate()
+        self.now += SIMULATION_HOLD_SECONDS
+        self.assertEqual(self.engine.evaluate(), {}, "waits for fresh real inputs")
+        self.feed()
+        result = self.engine.evaluate()["1"]
+        self.assertEqual(result["risk_level"], "Normal")
+        self.assertFalse(result["simulated"])
+
+    def test_end_marker_stops_the_simulation_at_once(self):
+        self.simulate()
+        self.assertTrue(self.engine.update("firebomba/room/1/flame", {
+            "flame_detected": 0, "simulated": True, "simulation_end": True,
+        }))
+        self.assertEqual(self.engine.evaluate(), {})
+        self.feed()
+        self.assertEqual(self.level(), "Normal")
+
+    def test_simulation_is_per_room(self):
+        self.simulate("1")
+        self.feed("2", flame=1)
+        self.assertEqual(self.level("2"), "Warning")
+        self.assertFalse(self.engine.evaluate()["2"]["simulated"])
+
+    def test_simulated_frames_do_not_touch_the_camera_status_streak(self):
+        for _ in range(5):
+            self.now += 1
+            self.engine.update("firebomba/room/1/yolo", {"status": "disconnected"})
+        self.simulate()
+        result = self.engine.evaluate()["1"]
+        self.assertEqual(result["mode"], "sensor_only", "real camera is still down")
+        self.assertEqual(result["risk_level"], "Critical")
+
+    def test_only_a_literal_true_counts_as_simulated(self):
+        self.feed()
+        self.engine.update("firebomba/room/1/flame", {"flame_detected": 1, "simulated": "yes"})
+        self.assertNotIn("1", self.engine.simulated_until)
 
 
 if __name__ == "__main__":

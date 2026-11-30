@@ -10,18 +10,30 @@ const updateCount = async (query) => {
   return data.length;
 };
 
-exports.createUserNotification = async (userId, alertId) => {
-  const { data, error } = await supabase
-    .from("user_notifications")
-    .insert({ user_id: userId, alert_id: alertId })
-    .select("user_notification_id")
-    .single();
+// Rows per insert request. One request covers a whole longhouse; the cap
+// only keeps a very large user list from making one oversized body.
+const INSERT_CHUNK_SIZE = 500;
 
-  if (error) {
-    throw error;
+// Gives every user in userIds their own copy of the alert, in one insert
+// per INSERT_CHUNK_SIZE users instead of one round trip per user.
+// Returns the new user_notification_ids.
+exports.createUserNotifications = async (userIds, alertId) => {
+  const ids = [];
+  for (let i = 0; i < userIds.length; i += INSERT_CHUNK_SIZE) {
+    const rows = userIds
+      .slice(i, i + INSERT_CHUNK_SIZE)
+      .map((userId) => ({ user_id: userId, alert_id: alertId }));
+    const { data, error } = await supabase
+      .from("user_notifications")
+      .insert(rows)
+      .select("user_notification_id");
+
+    if (error) {
+      throw error;
+    }
+    ids.push(...data.map((row) => row.user_notification_id));
   }
-
-  return data.user_notification_id;
+  return ids;
 };
 
 exports.markRead = (userId, alertId) =>

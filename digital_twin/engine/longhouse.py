@@ -4,12 +4,11 @@ Six bilik (family units) along one elongated building. Each bilik is a
 self-contained dwelling of three rooms: dapur at the back, then bilik tidur
 and ruang.
 
-The ruai and the tanju are COMMUNAL. They are not divided per family: the ruai
-is one undivided covered corridor running the full length of the building, and
-the tanju one open drying platform. They are segmented internally only so fire
-can travel along them, and those segments carry a high edge weight because
-there is no wall between them. That corridor is what turns a one-family fire
-into a whole-longhouse fire.
+The ruai is COMMUNAL. It is not divided per family: it is one undivided
+covered corridor running the full length of the building. It is segmented
+internally only so fire can travel along it, and those segments carry a high
+edge weight because there is no wall between them. That corridor is what turns
+a one-family fire into a whole-longhouse fire.
 """
 
 from .fire import AMBIENT_C
@@ -17,7 +16,6 @@ from .fire import AMBIENT_C
 BILIK_W = 6.0
 BILIK_D = 11.0
 RUAI_D = 5.0
-TANJU_D = 4.0
 
 # room templates inside one bilik, local metres
 BILIK_ROOMS = [
@@ -28,13 +26,11 @@ BILIK_ROOMS = [
 ]
 
 RUAI_FUEL, RUAI_COUPLE = 0.72, 1.35
-TANJU_FUEL, TANJU_COUPLE = 0.30, 0.55
 
 # edge weights: an open space conducts far better than a wall
 EDGE_WALL = 1.00
 EDGE_DOOR = 1.25
 EDGE_OPEN = 2.40
-EDGE_EAVES = 0.70
 
 STATE_SAFE = "safe"
 STATE_BURNING = "burning"
@@ -47,7 +43,7 @@ class Cell:
         "id", "place", "kind", "label", "name", "bilik",
         "x", "y", "w", "h", "fuel_max", "fuel", "coupling", "has_sensors",
         "temp", "smoke", "co", "humidity", "state", "suppression",
-        "ignited_at", "neighbours",
+        "ignited_at", "neighbours", "hold_until",
     )
 
     def __init__(self, cid, place, kind, label, name, bilik,
@@ -67,6 +63,7 @@ class Cell:
         self.suppression = 0.0
         self.ignited_at = None
         self.neighbours = []          # list of (cell, edge_weight)
+        self.hold_until = None        # back room waiting for the gas fire
 
     @property
     def area(self):
@@ -96,7 +93,7 @@ class Place:
 
     @property
     def communal(self):
-        return self.kind in ("ruai", "tanju")
+        return self.kind == "ruai"
 
 
 class Longhouse:
@@ -104,8 +101,7 @@ class Longhouse:
         self.bilik_count = bilik_count
         self.width_m = bilik_count * BILIK_W
         self.ruai_y = BILIK_D
-        self.tanju_y = BILIK_D + RUAI_D
-        self.depth_m = BILIK_D + RUAI_D + TANJU_D
+        self.depth_m = BILIK_D + RUAI_D
 
         self.cells = []
         self.places = []
@@ -126,11 +122,6 @@ class Longhouse:
             0.0, self.ruai_y, self.width_m, RUAI_D,
             "Shared covered corridor",
         ))
-        self.places.append(Place(
-            "tanju", "tanju", "Tanju", "Tanju",
-            0.0, self.tanju_y, self.width_m, TANJU_D,
-            "Open drying platform",
-        ))
 
     # ------------------------------------------------------------- cells
     def _build_cells(self):
@@ -147,13 +138,6 @@ class Longhouse:
                 f"Ruai · bay {k + 1}", k,
                 k * BILIK_W, self.ruai_y, BILIK_W, RUAI_D,
                 RUAI_FUEL, RUAI_COUPLE, True,
-            ))
-        for k in range(self.bilik_count):
-            self.cells.append(Cell(
-                f"tanju-{k}", "tanju", "tanju", "Tanju",
-                f"Tanju · bay {k + 1}", k,
-                k * BILIK_W, self.tanju_y, BILIK_W, TANJU_D,
-                TANJU_FUEL, TANJU_COUPLE, True,
             ))
 
     def _link(self):
@@ -175,14 +159,12 @@ class Longhouse:
             # bilik out to the communal corridor
             link(f"b{k}-ruang", f"ruai-{k}", EDGE_DOOR)
             link(f"b{k}-tidur", f"ruai-{k}", EDGE_WALL)
-            # party walls to the next bilik along
+            # No links between neighbouring bilik. A fire does not burn
+            # through the party wall; it leaves its unit through the ruai
+            # (see Simulation._gas_flash).
             if k + 1 < n:
-                link(f"b{k}-dapur", f"b{k + 1}-dapur", EDGE_WALL)
-                link(f"b{k}-ruang", f"b{k + 1}-tidur", EDGE_WALL)
-                # the ruai and tanju are undivided
+                # the ruai is undivided
                 link(f"ruai-{k}", f"ruai-{k + 1}", EDGE_OPEN)
-                link(f"tanju-{k}", f"tanju-{k + 1}", EDGE_OPEN)
-            link(f"ruai-{k}", f"tanju-{k}", EDGE_EAVES)
 
     # ------------------------------------------------------------ lookup
     def by_id(self, cell_id):

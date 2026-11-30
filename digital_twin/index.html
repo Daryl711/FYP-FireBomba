@@ -34,6 +34,7 @@
     </div>
     <button class="tog on" id="roofBtn">Roof</button>
     <button class="tog on" id="wallBtn">Walls</button>
+    <a class="tog show navlink" href="no-system.html" title="Open the fire-only simulation with no FireBomba system">No-system sim ↗</a>
     <button class="sysbtn on" id="sysBtn"><span class="led"></span><span id="sysTxt">System ON</span></button>
   </div>
 
@@ -61,6 +62,11 @@
       </div>
     </div>
 
+    <div id="logSect">
+      <h3>Event Log</h3>
+      <div id="log"></div>
+    </div>
+
     <div id="rail">
       <div class="sect" id="liveSect">
         <h3>Live Data</h3>
@@ -69,15 +75,6 @@
         <div class="mrow"><span class="k">Layout</span><span class="v" id="liveLayout" style="font-size:11px">—</span></div>
         <div class="mrow"><span class="k">Rooms reporting</span><span class="v" id="liveRooms">0 / 20</span></div>
         <div class="mrow"><span class="k">Last message</span><span class="v" id="liveLast">—</span></div>
-      </div>
-      <div class="sect" id="fireSect">
-        <h3>Fire Class</h3>
-        <div class="row">
-          <button class="chip on" data-fire="A">Timber<br>Class A</button>
-          <button class="chip" data-fire="K">Cooking oil<br>Class K</button>
-          <button class="chip" data-fire="C">Electrical<br>Class C</button>
-        </div>
-        <div class="note" id="fireNote"></div>
       </div>
       <div class="sect">
         <h3>Sensor Telemetry</h3>
@@ -109,10 +106,6 @@
           <span><i style="background:#6E6560"></i>No system</span>
         </div>
       </div>
-      <div class="sect" id="logSect">
-        <h3>Event Log</h3>
-        <div id="log"></div>
-      </div>
     </div>
   </div>
 
@@ -136,6 +129,8 @@
      with no server. Load order matters: app.js boots the application. -->
 <!-- MQTT.js browser build, used only by Live mode (read-only subscribe). -->
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.3.4/dist/mqtt.min.js"></script>
+<!-- Local addresses (not committed). Copy js/config.example.js to js/config.js. -->
+<script src="js/config.js"></script>
 <script src="js/sim.js"></script>
 <script src="js/live.js"></script>
 <script src="js/layout.js"></script>
