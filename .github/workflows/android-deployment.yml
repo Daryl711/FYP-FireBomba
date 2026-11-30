@@ -1,0 +1,116 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/android-deployment.yml"
+  workflow_dispatch: # allow manual builds from the Actions tab
+
+# Doesn't touch the server, so it stays out of the deploy-ec2 group (the
+# build is slow and would block backend deploys). A newer push supersedes
+# an in-progress build.
+concurrency:
+  group: build-android
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    permissions:
+      contents: write # create/replace the GitHub Release
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      # CI runs in parallel, so check here too: never publish an APK from a
+      # commit whose frontend tests fail.
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test
+
+      # Generates frontend/android from app.json (gitignored, not committed).
+      - name: Generate native Android project
+        working-directory: frontend
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # EXPO_PUBLIC_* values are inlined into the JS bundle at build time, so
+      # they come from repository variables (Settings > Secrets and variables
+      # > Actions > Variables) and point the APK at the production API.
+      - name: Build release APK
+        working-directory: frontend
+        env:
+          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL }}
+          EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          for v in EXPO_PUBLIC_API_URL EXPO_PUBLIC_SUPABASE_URL EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY; do
+            val=$(printf '%s' "${!v}" | tr -d '[:space:]')
+            export "$v=$val"
+            if [ -z "$val" ]; then
+              echo "::error::Repository variable $v is not set (Settings > Secrets and variables > Actions > Variables)"
+              exit 1
+            fi
+          done
+          case "$EXPO_PUBLIC_API_URL" in
+            https://*) ;;
+            *) echo "::error::EXPO_PUBLIC_API_URL must be an https:// URL for the APK (Android blocks cleartext HTTP in release builds)"; exit 1;;
+          esac
+          export EXPO_PUBLIC_API_URL="${EXPO_PUBLIC_API_URL%/}"
+
+          cd android
+          # Only arm64 (all modern phones) keeps the build fast and the APK small.
+          # Signed with the Expo template's fixed debug keystore, so each new
+          # APK installs over the previous one; not suitable for the Play Store.
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+
+          APK="$GITHUB_WORKSPACE/firebomba.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          ls -lh "$APK"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firebomba-apk
+          path: firebomba.apk
+          retention-days: 30
+
+      # One rolling release, so the download link never changes:
+      # https://github.com/<owner>/<repo>/releases/download/android-latest/firebomba.apk
+      - name: Publish to GitHub Release "android-latest"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release delete android-latest --cleanup-tag --yes || true
+          gh release create android-latest firebomba.apk \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "FireBomba (Android) - build ${{ github.run_number }}" \
+            --notes "Built from ${GITHUB_SHA::7} on $(date -u +'%Y-%m-%d %H:%M UTC')."

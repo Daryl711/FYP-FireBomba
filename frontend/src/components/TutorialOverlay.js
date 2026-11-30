@@ -24,6 +24,9 @@ const STEPS = [
   { key: "profile", anchor: "tab-Profile", target: () => ({ screen: "Profile", params: { screen: "ProfileMain" } }) },
   { key: "security", anchor: "security", target: () => ({ screen: "Profile", params: { screen: "Security" } }) },
 ];
+// ~1s at one measurement every 180ms.
+const MAX_WAIT_TICKS = 6;
+const sameFrame = (a, b) => Object.keys(b).every((key) => Math.abs(b[key] - a[key]) < 1);
 const LANGUAGES = [
   { code: "en", label: "EN", nameKey: "profile.english" },
   { code: "ms", label: "BM", nameKey: "profile.bahasaMalaysia" },
@@ -37,6 +40,7 @@ export default function TutorialOverlay({ visible, onClose }) {
   const [stepKey, setStepKey] = useState("welcome");
   const [sampleRoom, setSampleRoom] = useState(null);
   const [frame, setFrame] = useState(null);
+  const [ready, setReady] = useState(false);
   const [bubbleHeight, setBubbleHeight] = useState(190);
   const [viewport, setViewport] = useState({ width: window.width, height: window.height });
   const steps = STEPS.filter((item) => !item.needsRoom || sampleRoom);
@@ -67,11 +71,19 @@ export default function TutorialOverlay({ visible, onClose }) {
 
   // Measure after navigation and continue during transitions, async content,
   // rotation, and language changes. Modal coordinates are relative to its root.
+  // A position is only drawn once two readings in a row agree, so the box never
+  // lands on a screen that is still sliding in, scrolling, or filling with data.
   useEffect(() => {
     setFrame(null);
+    setReady(false);
     if (!visible) return;
     let active = true;
+    let previous = null;
+    let ticks = 0;
     const measure = () => {
+      // Feature not on screen (e.g. still loading): after ~1s show the bubble
+      // centred rather than leaving the user with nothing.
+      if (++ticks >= MAX_WAIT_TICKS) setReady(true);
       const entry = targets?.get(current.anchor);
       if (!entry?.ref.current || !root.current) return;
       root.current.measureInWindow((rootX, rootY) => {
@@ -80,7 +92,11 @@ export default function TutorialOverlay({ visible, onClose }) {
           const commit = () => {
             if (!active) return;
             const next = { x: x - rootX, y: y - rootY, width, height };
-            setFrame((prev) => prev && Object.keys(next).every((key) => Math.abs(next[key] - prev[key]) < 1) ? prev : next);
+            const settled = previous && sameFrame(previous, next);
+            previous = next;
+            if (!settled) return;
+            setFrame((prev) => prev && sameFrame(prev, next) ? prev : next);
+            setReady(true);
           };
           if (entry.scroll?.ref.current) {
             entry.scroll.ref.current.measureInWindow((sx, sy, sw, sh) => {
@@ -89,6 +105,9 @@ export default function TutorialOverlay({ visible, onClose }) {
               if (y < sy + 8 || y + height > sy + sh - 8) {
                 const delta = y < sy + 8 ? y - sy - 12 : y + height - sy - sh + 12;
                 entry.scroll.ref.current?.scrollTo({ y: Math.max(0, entry.scroll.offset + delta), animated: false });
+                // This reading is from before the scroll; measure again next tick.
+                previous = null;
+                return;
               }
               commit();
             });
@@ -119,8 +138,9 @@ export default function TutorialOverlay({ visible, onClose }) {
           <Path d={`M0,0 H${viewport.width} V${viewport.height} H0 Z ${hole}`}
             fill="rgba(0,0,0,0.28)" fillRule="evenodd" />
         </Svg>
-        {h && <View pointerEvents="none" style={[styles.highlight, { left: h.x, top: h.y, width: h.width, height: h.height }]} />}
-        <View style={[styles.bubble, { left: b.x, top: b.y, width: b.width, maxHeight: b.maxHeight }]}
+        {h && ready && <View pointerEvents="none" style={[styles.highlight, { left: h.x, top: h.y, width: h.width, height: h.height }]} />}
+        <View style={[styles.bubble, { left: b.x, top: b.y, width: b.width, maxHeight: b.maxHeight, opacity: ready ? 1 : 0 }]}
+          pointerEvents={ready ? "auto" : "none"}
           onLayout={({ nativeEvent: { layout } }) => setBubbleHeight(layout.height)} accessibilityViewIsModal>
           {h && <View pointerEvents="none" style={[styles.arrow, { left: arrowX, [below ? "top" : "bottom"]: -6 }]} />}
           <ScrollView bounces={false} showsVerticalScrollIndicator={false} contentContainerStyle={styles.bubbleContent}>
