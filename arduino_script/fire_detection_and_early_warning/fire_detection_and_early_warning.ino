@@ -406,4 +406,3 @@ void loop() {
   
   displaySensorReadings(flameDetected, tempValue, humidValue, smokePPM, coPPM);
 }
-
