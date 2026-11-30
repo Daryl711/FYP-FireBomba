@@ -1,5 +1,6 @@
 const supabase = require("../config/supabase");
 const Bilik = require("./Bilik");
+const UserProfile = require("./UserProfile");
 
 // Compatibility for existing consumers; Bilik owns these operations.
 exports.getRoomIdsByBilik = Bilik.getRoomIdsByBilik;
