@@ -52,4 +52,12 @@ function subscribeToRoom(roomId, response) {
   };
 }
 
-module.exports = { publishRiskStatus, subscribeToRoom };
+// The room's current severity ("Normal" | "Warning" | "Critical"), or null
+// when the Pi hasn't sent a fresh status in the last MAX_AGE_MS.
+function getLatestSeverity(roomId) {
+  const risk = latestRisk.get(String(roomId));
+  if (!risk || Date.now() - Date.parse(risk.timestamp) > MAX_AGE_MS) return null;
+  return risk.severity;
+}
+
+module.exports = { publishRiskStatus, subscribeToRoom, getLatestSeverity };

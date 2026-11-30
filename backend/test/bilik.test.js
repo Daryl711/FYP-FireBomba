@@ -17,6 +17,8 @@ function load(relativePath, mocks) {
   return module.exports;
 }
 
+const riskStream = { getLatestSeverity: () => null };
+
 function modelWithResults(...results) {
   const queries = [];
   const supabase = { from(table) {
@@ -101,25 +103,64 @@ function response() {
 
 test("home routes use the Bilik model and keep the frontend room response", async () => {
   const { model, queries } = modelWithResults({ data: { bilik_id: 2, bilik_number: "BILIK-02", household_name: "Abu" } }, { data: [row] });
-  const controller = load("../src/controller/homeController.js", { "../models/Bilik": model, "../models/SensorReading": {} });
+  const adminChecks = [];
+  const controller = load("../src/controller/homeController.js", {
+    "../models/Bilik": model, "../models/SensorReading": {}, "../services/riskStatusStream": riskStream,
+    "../models/UserProfile": { isAdmin: async (id) => { adminChecks.push(id); return false; } },
+  });
   const res = response();
-  await controller.getBilikData({ user: { bilikId: 2, id: "auth-user-id" } }, res);
+  await controller.getBilikData({ user: { bilikId: 2, id: "auth-user-id", userId: "auth-user-id" } }, res);
   assert.equal(res.code, 200);
   assert.equal(res.body.bilikId, 2);
+  assert.equal(res.body.isAdmin, false);
+  assert.deepEqual(adminChecks, ["auth-user-id"]);
   assert.deepEqual(queries[0].filters, [["bilik_id", 2]]);
   await controller.getRoomsByBilik({ user: { bilikId: 2 }, params: { bilikId: "2" } }, res);
-  assert.deepEqual(res.body, [room]);
+  assert.deepEqual(res.body, [{ ...room, riskLevel: null }]);
 });
 
 test("home rejects invalid or other-household room requests before querying", async () => {
   const { model, queries } = modelWithResults();
-  const controller = load("../src/controller/homeController.js", { "../models/Bilik": model, "../models/SensorReading": {} });
+  const controller = load("../src/controller/homeController.js", { "../models/Bilik": model, "../models/SensorReading": {}, "../services/riskStatusStream": riskStream, "../models/UserProfile": {} });
   for (const [id, owner, status] of [["3", 2, 403], ["2", null, 403], ["invalid", 2, 400], ["0", 2, 400], ["1.5", 2, 400]]) {
     const res = response();
     await controller.getRoomsByBilik({ user: { bilikId: owner }, params: { bilikId: id } }, res);
     assert.equal(res.code, status);
   }
   assert.equal(queries.length, 0);
+});
+
+test("an unassigned account gets bilikId null plus its admin flag", async () => {
+  const { model, queries } = modelWithResults();
+  for (const isAdmin of [false, true]) {
+    const controller = load("../src/controller/homeController.js", {
+      "../models/Bilik": model, "../models/SensorReading": {}, "../services/riskStatusStream": riskStream,
+      "../models/UserProfile": { isAdmin: async () => isAdmin },
+    });
+    const res = response();
+    await controller.getBilikData({ user: { bilikId: null, userId: "new-user" } }, res);
+    assert.equal(res.code, 200);
+    assert.deepEqual(res.body, { bilikId: null, isAdmin });
+  }
+  assert.equal(queries.length, 0, "no bilik query for a null id");
+});
+
+test("admin status comes from user_roles, not the profile role column", async () => {
+  const queries = [];
+  const supabase = { from(table) {
+    const query = { table, filters: [] };
+    queries.push(query);
+    const chain = {
+      select() { return chain; },
+      eq(column, value) { query.filters.push([column, value]); return chain; },
+      limit() { return Promise.resolve({ data: table === "user_roles" && query.filters[0][1] === "admin-1" ? [{ user_id: "admin-1" }] : [] }); },
+    };
+    return chain;
+  } };
+  const profiles = load("../src/models/UserProfile.js", { "../config/supabase": supabase });
+  assert.equal(await profiles.isAdmin("admin-1"), true);
+  assert.equal(await profiles.isAdmin("user-1"), false);
+  assert.deepEqual(queries[0], { table: "user_roles", filters: [["user_id", "admin-1"], ["role", "admin"]] });
 });
 
 test("authentication derives room access from the Bilik model", async () => {
@@ -145,7 +186,7 @@ test("digital twin controller gets Bilik labels from the model and preserves lay
       assert.equal(table, "rooms", "controller must not access the Bilik table directly");
       return { select: () => ({ order: async () => ({ data: [{ room_id: 7, name: "Kitchen", space_type: "DAPUR", bilik_id: 2 }] }) }) };
     } },
-    "../models/SensorReading": {}, "../services/twinSensorStream": {},
+    "../models/SensorReading": {}, "../services/riskStatusStream": riskStream, "../services/twinSensorStream": {},
   });
   const res = response();
   await controller.getLayout({}, res);
@@ -153,4 +194,16 @@ test("digital twin controller gets Bilik labels from the model and preserves lay
     bilik: [{ bilikId: 2, bilikNumber: "BILIK-02" }],
     rooms: [{ roomId: 7, name: "Kitchen", spaceType: "DAPUR", bilikId: 2 }],
   });
+});
+
+test("room list carries each room's live risk level", async () => {
+  const { model } = modelWithResults({ data: [row, { ...row, room_id: 8 }] });
+  const controller = load("../src/controller/homeController.js", {
+    "../models/Bilik": model, "../models/SensorReading": {}, "../models/UserProfile": {},
+    "../services/riskStatusStream": { getLatestSeverity: (id) => (id === 8 ? "Warning" : null) },
+  });
+  const res = response();
+  await controller.getRoomsByBilik({ user: { bilikId: 2 }, params: { bilikId: "2" } }, res);
+  assert.equal(res.code, 200);
+  assert.deepEqual(res.body.map((r) => r.riskLevel), [null, "Warning"]);
 });

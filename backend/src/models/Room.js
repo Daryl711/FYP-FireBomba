@@ -1,24 +1,31 @@
 const supabase = require("../config/supabase");
 const Bilik = require("./Bilik");
-const UserProfile = require("./UserProfile");
 
 // Compatibility for existing consumers; Bilik owns these operations.
 exports.getRoomIdsByBilik = Bilik.getRoomIdsByBilik;
 exports.getRoomData = Bilik.getRoomData;
 exports.getRoomsByBilik = Bilik.getRoomsByBilik;
 
-// Access control: a user may only touch a room that belongs to their bilik.
-// Mirrors the bilik -> room-ids logic the auth middleware already uses, so the
-// rule is identical everywhere. Returns false (never throws) for bad input.
+// A room belongs to a bilik; access requires a user profile in that same bilik.
 exports.userCanAccessRoom = async (roomId, userId) => {
-  const rid = Number(roomId);
-  if (!Number.isInteger(rid) || rid < 1 || userId == null) return false;
+  if (roomId == null || !userId) return false;
 
-  const profile = await UserProfile.getById(userId);
-  if (!profile || profile.bilik_id == null) return false;
+  const { data: room, error: roomError } = await supabase
+    .from("rooms")
+    .select("bilik_id")
+    .eq("room_id", roomId)
+    .maybeSingle();
+  if (roomError) throw roomError;
+  if (room?.bilik_id == null) return false;
 
-  const roomIds = await Bilik.getRoomIdsByBilik(profile.bilik_id);
-  return roomIds.includes(rid);
+  const { data: user, error: userError } = await supabase
+    .from("users")
+    .select("user_id")
+    .eq("user_id", userId)
+    .eq("bilik_id", room.bilik_id)
+    .maybeSingle();
+  if (userError) throw userError;
+  return user != null;
 };
 
 exports.getRoomName = async (roomId) => {

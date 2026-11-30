@@ -15,7 +15,7 @@ mqttEvents.on("new-reading", async ({ topic, data }) => {
     try {
       await Alert.createAlert(data);
     } catch (error) {
-      console.log(error);
+      console.error("Failed to save MQTT alert:", error);
     }
   }
 });
@@ -23,14 +23,25 @@ mqttEvents.on("new-reading", async ({ topic, data }) => {
 exports.getAlerts = async (req, res) => {
   try {
     const userId = req.user.userId;
-    const alerts = await Alert.getAlertsByUser(userId);
+    // ?afterSeq=<n>: only alerts newer than the app already has. Anything
+    // else (missing, junk) falls back to the full 7-day list.
+    const rawAfter = req.query?.afterSeq;
+    const afterSeq =
+      rawAfter !== undefined && /^\d+$/.test(String(rawAfter))
+        ? Number(rawAfter)
+        : null;
+    const alerts = await Alert.getAlertsByUser(userId, { afterSeq });
 
     const formatted = alerts.map((a) => ({
       id: a.alert_id,
+      seq: a.seq,
       room: a.room_name || "Unknown Room",
       roomId: a.room_id,
       warningTitle: a.warning_title,
       unread: !a.is_read,
+      // The app keeps alerts between polls, so it re-formats `time` itself
+      // from `timestamp` to stop "30s ago" going stale.
+      timestamp: a.timestamp,
       time: formatRelativeTime(a.timestamp),
     }));
 

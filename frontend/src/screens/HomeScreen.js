@@ -2,17 +2,19 @@ import React from "react";
 import {
   View,
   Text,
-  ScrollView,
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
+  RefreshControl,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { COLORS, RADIUS, SPACING, SHADOW } from "../../constants/theme";
 import { useApp } from "../context/AppContext";
 import { useNavigation } from "@react-navigation/native";
+import TutorialTarget, { TutorialScrollView } from "../components/TutorialTarget";
 import EmergencyCallButton from "../components/EmergencyCallButton";
+import usePullToRefresh from "../hooks/usePullToRefresh";
 
 export default function HomeScreen() {
   const navigation = useNavigation();
@@ -20,12 +22,23 @@ export default function HomeScreen() {
     roomData,
     bilik,
     notifications,
+    unreadCount,
     systemStatus,
     user,
     realtimeError,
     refreshRoomData,
+    refreshSystemHealth,
     t,
   } = useApp();
+
+  // Pull down (or Retry) reloads the rooms and the status tiles together.
+  const { refreshing, onRefresh } = usePullToRefresh(async () => {
+    const [rooms, health] = await Promise.all([
+      refreshRoomData(),
+      refreshSystemHealth(),
+    ]);
+    return { ok: rooms?.ok === true && health?.ok === true };
+  }, t);
 
   // ── Loading gate ───────────────────────────────────────────────────────────
   // The fetch failed: say so instead of spinning forever.
@@ -38,13 +51,16 @@ export default function HomeScreen() {
           <Text style={styles.errorDetail}>{roomData.error}</Text>
           <TouchableOpacity
             style={styles.retryBtn}
-            onPress={refreshRoomData}
+            onPress={onRefresh}
+            disabled={refreshing}
             activeOpacity={0.7}
           >
             <Text style={styles.retryText}>{t("home.retry")}</Text>
           </TouchableOpacity>
         </View>
-        <EmergencyCallButton t={t} />
+        <TutorialTarget id="callBomba" style={{ alignSelf: "flex-end" }}>
+          <EmergencyCallButton t={t} />
+        </TutorialTarget>
       </SafeAreaView>
     );
   }
@@ -57,7 +73,9 @@ export default function HomeScreen() {
           <ActivityIndicator size="large" color={COLORS.primary} />
           <Text style={styles.loadingText}>{t("home.loading")}</Text>
         </View>
-        <EmergencyCallButton t={t} />
+        <TutorialTarget id="callBomba" style={{ alignSelf: "flex-end" }}>
+          <EmergencyCallButton t={t} />
+        </TutorialTarget>
       </SafeAreaView>
     );
   }
@@ -89,9 +107,20 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={["top"]}>
-      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+      <TutorialScrollView
+        style={styles.content}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={COLORS.primary}
+            colors={[COLORS.primary]}
+          />
+        }
+      >
         {/* Header */}
-        <View style={styles.header}>
+        <TutorialTarget id="home" style={styles.header}>
           <View style={styles.headerTop}>
             <View style={styles.headerTextWrap}>
               <Text style={styles.greet}>{t("home.welcomeBack")}</Text>
@@ -137,13 +166,13 @@ export default function HomeScreen() {
                 />
                 <Text style={styles.statCardTitle}> {t("home.warnings")}</Text>
               </View>
-              <Text style={styles.statCardVal}>2</Text>
+              <Text style={styles.statCardVal}>{unreadCount ?? 0}</Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </TutorialTarget>
 
         {/* System Status */}
-        <View style={styles.statusCard}>
+        <TutorialTarget id="systemStatus" style={styles.statusCard}>
           <View style={styles.statusCardTop}>
             <Text style={styles.sectionTitle}>{t("home.systemStatus")}</Text>
             <View
@@ -185,7 +214,7 @@ export default function HomeScreen() {
               <Text style={styles.statusLbl}>{t("home.fireEvents")}</Text>
             </View>
           </View>
-        </View>
+        </TutorialTarget>
 
         {realtimeError ? (
           <View style={styles.errorCard}>
@@ -196,7 +225,7 @@ export default function HomeScreen() {
         ) : null}
 
         {/* Recent Alerts */}
-        <View style={styles.section}>
+        <TutorialTarget id="recentAlerts" style={styles.section}>
           <View style={styles.sectionRow}>
             <Text style={styles.sectionTitle}>{t("home.recentAlerts")}</Text>
             <TouchableOpacity onPress={() => navigateTo("Notifications")}>
@@ -224,7 +253,7 @@ export default function HomeScreen() {
           {recentAlerts.length === 0 ? (
             <Text style={styles.emptyText}>{t("home.noAlerts")}</Text>
           ) : null}
-        </View>
+        </TutorialTarget>
 
         {/* Bilik and its rooms */}
         <View style={styles.section}>
@@ -261,8 +290,10 @@ export default function HomeScreen() {
         </View>
 
         <View style={{ height: SPACING.xxl }} />
-      </ScrollView>
-      <EmergencyCallButton t={t} />
+      </TutorialScrollView>
+      <TutorialTarget id="callBomba" style={{ alignSelf: "flex-end" }}>
+        <EmergencyCallButton t={t} />
+      </TutorialTarget>
     </SafeAreaView>
   );
 }

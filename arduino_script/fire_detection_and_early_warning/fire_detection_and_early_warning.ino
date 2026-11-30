@@ -12,6 +12,7 @@
 
 DHT dht(DHT_PIN, DHT_TYPE); // Define DHT version 
 
+
 int flameValue; // Define integer variable for flame
 float tempValue, humidValue; // Define float variable for temperature and humidity
 float smokePPM, coPPM; // Define float variable for PPM measurement of smoke and carbon monoxide(CO)
@@ -36,6 +37,8 @@ bool sirenGoingUp = true;
 int sirenCycleCount = 0; // how many sweeps finished
 bool sirenRunning = false; // playing or paused
 unsigned long sirenPauseTimer = 0;
+
+
 
 // Function for get voltage from MQ sensor
 float getVoltage(int adcValue)
@@ -329,6 +332,8 @@ void manualControlWaterPump()
   }
 }
 
+
+
 // Function to display the sensor readings from flame, DHT22, MQ7 and MQ2 sensor
 void displaySensorReadings(bool flame, int temp, int humid, float smoke, float co){
   // Format for transmit to ESP32
@@ -367,6 +372,7 @@ void setup() {
   pinMode(MQ7_PIN, INPUT);
   pinMode(RELAY1_PIN, OUTPUT);
 
+
   // Set default relay as off
   digitalWrite(RELAY1_PIN, HIGH); // OFF relay
 
@@ -375,6 +381,7 @@ void setup() {
 }
 
 void loop() {
+
   // Read digital data pin value from flame and DHT11 sensor
   flameValue = digitalRead(FLAME_PIN);
   tempValue = dht.readTemperature();
@@ -393,6 +400,7 @@ void loop() {
   }
 
   activeWaterPump();
+
   activeFireAlarm();
   handleAlertNotification();
   
