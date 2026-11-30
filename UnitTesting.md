@@ -6,9 +6,11 @@ This document explains the FireBomba unit tests: how to run them, how they work,
 
 | Part | Tests | Result |
 |---|---|---|
-| Backend (`backend/test`) | 132 | All pass |
-| Frontend (`frontend/test`) | 47 | All pass |
-| Raspberry Pi (`raspberry/`) | 33 | 30 pass. 3 can't run on a PC without `onnxruntime`, and 1 is outdated (see [section 7](#7-raspberry-pi-tests-python)) |
+| Backend (`backend/test`) | 168 | All pass |
+| Frontend (`frontend/test`) | 70 | All pass |
+| Raspberry Pi (`raspberry/`) | 48 | All pass |
+
+All three suites also run automatically on GitHub Actions (see [Continuous integration](#continuous-integration-github-actions)).
 
 ---
 
@@ -53,7 +55,26 @@ cd raspberry
 python -m unittest risk_detection.test_engine risk_detection.test_service risk_detection.test_alarm_latency_report yolo_detection.test_inference yolo_detection.test_mqtt_output
 ```
 
-The tests use **Node's built-in test runner** (`node:test`) and Python's built-in **`unittest`**, so nothing extra needs to be installed.
+The tests use **Node's built-in test runner** (`node:test`) and Python's built-in **`unittest`**, so no test framework needs to be installed.
+
+- **Node 22 or newer** is required. `npm test` passes a pattern (`test/*.test.js`) to `node --test`, and Node 20 can't expand it, so it fails with "Could not find ...".
+- **Python 3.11** with the packages the Pi tests import, installed from the `raspberry` folder:
+  ```bash
+  pip install -r risk_detection/requirements.txt numpy Pillow onnxruntime
+  ```
+  The model files in `yolo_detection/onnx/` are **not** needed. That folder is gitignored, so `test_inference.py` writes its own copy of the model metadata to a temp folder and replaces the ONNX session with a fake.
+
+### Continuous integration (GitHub Actions)
+
+`.github/workflows/ci.yml` runs on every push and pull request to `main`, and can also be started by hand from the Actions tab (**Run workflow**). It has three jobs that run in parallel:
+
+| Job | Steps |
+|---|---|
+| `test-frontend` | Node 22, `npm ci`, `npm test` in `frontend/` |
+| `test-backend` | Node 22, `npm ci`, `npm test` in `backend/` |
+| `test-raspberry` | Python 3.11, creates a venv, installs the packages above, runs the five `unittest` modules in `raspberry/` |
+
+A pull request shows a red cross if any job fails. The frontend TypeScript check (`npx tsc --noEmit`) is not part of CI yet because it currently reports errors in `components/ui/EditScreenInfo.tsx` and `components/ui/ExternalLink.tsx`.
 
 Each test prints `ok` (passed) or `not ok` (failed). A failure shows the expected value and the actual value.
 
@@ -501,9 +522,9 @@ These were already in the project and use Python's `unittest`.
 | `yolo_detection/test_inference.py` | Model probabilities aren't softmaxed twice, image normalisation and padding are correct, and the wrong number of output classes is rejected. |
 | `yolo_detection/test_mqtt_output.py` | A disconnected camera doesn't report "no fire", a connected camera includes predictions, and no detections are published as zero. |
 
-**Known issues:**
-- `test_inference.py` needs `onnxruntime`. It's installed on the Pi but not on a normal PC. Install it with `pip install onnxruntime` to run it.
-- One test in `test_service.py` (`test_old_entry_point_does_not_launch_another_bridge`) calls a `main` function that no longer exists in `service.py`. The test needs updating to match the current code.
+**Notes:**
+- `test_inference.py` needs `numpy`, `Pillow` and `onnxruntime` installed, but not the real model files (see [section 2](#2-how-to-run-the-tests)).
+- `test_old_entry_point_does_not_launch_another_bridge` was removed from `test_service.py`, because the `main` function it called no longer exists in `service.py`.
 
 ---
 
