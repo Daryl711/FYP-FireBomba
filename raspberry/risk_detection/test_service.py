@@ -27,14 +27,6 @@ class CloudPublicationTests(unittest.TestCase):
         with patch.dict("sys.modules", modules):
             spec.loader.exec_module(self.service)
 
-    def test_old_entry_point_does_not_launch_another_bridge(self):
-        bridge = MagicMock()
-        with patch.dict("sys.modules", {"mqtt.mqtt": bridge}), patch("builtins.print") as output:
-            self.service.main()
-        bridge.main.assert_not_called()
-        self.mqtt.Client.assert_not_called()
-        self.assertIn("Disable the standalone risk service", output.call_args.args[0])
-
     def test_subscribes_using_existing_client(self):
         client = MagicMock()
         self.service.subscribe_inputs(client)

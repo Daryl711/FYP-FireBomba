@@ -1,0 +1,80 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch: # allow manual runs from the Actions tab
+
+jobs:
+  test-frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./frontend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: './frontend/package-lock.json'
+      - name: Install Dependencies
+        run: npm ci
+      - name: Run Tests
+        run: npm test
+
+  test-backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./backend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: './backend/package-lock.json'
+      - name: Install Dependencies
+        run: npm ci
+      - name: Run Tests
+        run: npm test
+
+  test-raspberry:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./raspberry
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: |
+            raspberry/risk_detection/requirements.txt
+            raspberry/yolo_detection/requirements.txt
+      - name: Create virtual environment
+        run: |
+          python -m venv .venv
+          echo "$GITHUB_WORKSPACE/raspberry/.venv/bin" >> "$GITHUB_PATH"
+      - name: Install Dependencies
+        # Only what the unit tests import. MQTT and dotenv are mocked in the
+        # tests but installed anyway so the modules import cleanly.
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r risk_detection/requirements.txt
+          python -m pip install numpy Pillow onnxruntime
+      - name: Run Tests
+        run: |
+          python -m unittest -v \
+            risk_detection.test_engine \
+            risk_detection.test_service \
+            risk_detection.test_alarm_latency_report \
+            yolo_detection.test_inference \
+            yolo_detection.test_mqtt_output

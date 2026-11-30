@@ -1,0 +1,91 @@
+name: Deploy backend to EC2
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # allow manual re-deploys from the Actions tab
+
+# Never run two deploys at once; a newer push waits for the running one.
+concurrency:
+  group: deploy-ec2
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    permissions:
+      id-token: write # needed for AWS OIDC login
+      contents: read
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Allow this runner on port 22
+        id: ip
+        run: |
+          IP=$(curl -fsS https://checkip.amazonaws.com)
+          echo "ip=$IP" >> "$GITHUB_OUTPUT"
+          aws ec2 authorize-security-group-ingress --group-id ${{ secrets.EC2_SECURITY_GROUP_ID }} \
+            --protocol tcp --port 22 --cidr "$IP/32"
+
+      - name: Pull, install and restart on EC2
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          APP_DIR: ${{ secrets.EC2_APP_DIR }}
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: 22
+          envs: APP_DIR
+          script: |
+            set -euo pipefail
+
+            # Non-interactive SSH sessions don't load the login profile,
+            # so make node/npm/pm2 available if they were installed via nvm.
+            export NVM_DIR="$HOME/.nvm"
+            if [ -s "$NVM_DIR/nvm.sh" ]; then . "$NVM_DIR/nvm.sh"; fi
+
+            cd "$APP_DIR"
+            echo "==> Pulling latest main"
+            git fetch origin main
+            git checkout main
+            git pull --ff-only origin main
+            git log -1 --oneline
+
+            cd backend
+            echo "==> Installing backend dependencies"
+            npm ci --omit=dev
+
+            echo "==> Restarting pm2 process"
+            if pm2 describe firebomba-api > /dev/null 2>&1; then
+              pm2 restart firebomba-api --update-env
+            else
+              pm2 start server.js --name firebomba-api
+            fi
+            pm2 save
+
+            echo "==> Health check"
+            for i in $(seq 1 10); do
+              if curl -fsS http://127.0.0.1:3000/health; then
+                echo
+                echo "Deploy OK"
+                exit 0
+              fi
+              sleep 3
+            done
+            echo "Health check failed; recent logs:"
+            pm2 logs firebomba-api --lines 50 --nostream || true
+            exit 1
+
+      - name: Remove runner from port 22
+        if: always() && steps.ip.outputs.ip != ''
+        run: |
+          aws ec2 revoke-security-group-ingress --group-id ${{ secrets.EC2_SECURITY_GROUP_ID }} \
+            --protocol tcp --port 22 --cidr "${{ steps.ip.outputs.ip }}/32"
