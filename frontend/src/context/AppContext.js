@@ -1751,7 +1751,7 @@ export function AppProvider({ children }) {
     type: null,
   });
   const [biometricEnabled, setBiometricEnabledState] = useState(true);
-  const [language, setLanguage] = useState("en");
+  const [language, setLanguageState] = useState("en");
 
   useEffect(() => {
     let active = true;

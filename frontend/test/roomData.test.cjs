@@ -16,6 +16,8 @@ async function renderApp(getRoomsByBilik, {
   const api = {
     getStoredSession: async () => ({}),
     getBiometricPreference: async () => false,
+    getLanguagePreference: async () => "en",
+    setLanguagePreference: async () => {},
     setOnSessionExpired: () => {},
     saveSession: noop, getRefreshToken: noop, logoutUser: noop,
     getAlerts, getSystemHealth: noop, getAvatar: noop, markAlertRead: noop,
