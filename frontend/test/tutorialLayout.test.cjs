@@ -57,3 +57,17 @@ test("unavailable or fully offscreen features use a bounded bubble without a fal
     checkBounds(viewport, result, 190);
   }
 });
+
+test("highlight covers the whole bottom tab and top header, not cut at the bubble margins", () => {
+  // Measured on a phone: Home tab of a 384 x 832 screen.
+  const viewport = { width: 384, height: 832 };
+  const tab = { x: 0, y: 767.29, width: 96, height: 49.07 };
+  const h = layout(viewport, tab, 190).highlight;
+  assert.ok(h.y <= tab.y && h.y + h.height >= tab.y + tab.height, "tab must be fully inside the box");
+  assert.ok(h.y + h.height <= viewport.height);
+  const header = { x: 16, y: 30, width: 352, height: 80 };
+  const top = layout(viewport, header, 190);
+  assert.ok(top.highlight.y <= header.y, "header must not be cut at the top");
+  checkBounds(viewport, top, 190);
+  checkBounds(viewport, layout(viewport, tab, 190), 190);
+});

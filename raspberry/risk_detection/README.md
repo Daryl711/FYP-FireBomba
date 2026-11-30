@@ -227,8 +227,9 @@ so those states are not measured.
 1. Start `python -m mqtt.mqtt` and the logger, and wait until the LED is off.
 2. Trigger the flame and hold it until the LED turns on (and the phone alerts).
 3. Remove the flame and wait until the LED is off again.
-4. Repeat 30–50 times. For the phone, remember the 5-minute `Fire Detected`
-   cooldown per room.
+4. Repeat 30–50 times. For the phone, the backend sends one `Critical Fire Risk`
+   alert per critical episode, so let the room drop below Critical between
+   trials (step 3) or no new push is sent.
 5. Run one set with the Pi's internet unplugged. The LED times should not
    change, because the local alarm doesn't depend on AWS IoT.
 

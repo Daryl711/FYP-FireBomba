@@ -16,6 +16,20 @@ import { COLORS, RADIUS, SPACING, SHADOW } from "../../constants/theme";
 import { useApp } from "../context/AppContext";
 import usePullToRefresh from "../hooks/usePullToRefresh";
 
+// Mirrors raspberry/risk_detection/engine.py (NORMAL_WEIGHTS,
+// SENSOR_ONLY_WEIGHTS and the 0.45 / 0.75 level cut-offs). Update both together.
+const RISK_SOURCES = [
+  { key: "camera", icon: "videocam-outline", weight: 43 },
+  { key: "flame", icon: "flame-outline", weight: 37 },
+  { key: "anomaly", icon: "pulse-outline", weight: 20 },
+];
+const SENSOR_ONLY_WEIGHTS = { flame: 60, anomaly: 40 };
+const RISK_LEVELS = [
+  { key: "normal", color: COLORS.green, range: "0–44" },
+  { key: "warning", color: COLORS.amber, range: "45–75" },
+  { key: "critical", color: COLORS.primary, range: "76–100" },
+];
+
 // "2 min ago" style, in the app's language.
 const timeAgo = (iso, t) => {
   if (!iso) return t("systemSettings.noReadings");
@@ -280,29 +294,54 @@ export default function SystemSettingsScreen({ navigation }) {
           </Text>
         </View>
 
-        {/* Thresholds */}
+        {/* Fire risk engine */}
         <View style={styles.section}>
-          <Text style={styles.sectionLabel}>{t("systemSettings.thresholds")}</Text>
-          <View style={styles.card}>
-            {[
-              ["thermometer-outline", t("systemSettings.temperature"), `${thresholds.temperature} °C`],
-              ["cloud-outline", t("systemSettings.smoke"), `${thresholds.smoke} ppm`],
-              ["warning-outline", t("systemSettings.gas"), `${thresholds.gas} ppm`],
-              ["flame-outline", t("systemSettings.flame"), t("systemSettings.anyFlame")],
-            ].map(([icon, label, value], i, all) => (
-              <React.Fragment key={label}>
-                <View style={styles.thresholdRow}>
-                  <Ionicons name={icon} size={18} color={COLORS.primary} />
-                  <Text style={styles.thresholdLabel}>{label}</Text>
-                  <Text style={styles.thresholdValue}>{value}</Text>
+          <Text style={styles.sectionLabel}>{t("systemSettings.riskEngine")}</Text>
+          <View style={[styles.card, styles.cardPadded]}>
+            <Text style={styles.engineIntro}>{t("systemSettings.riskEngineIntro")}</Text>
+
+            {RISK_SOURCES.map(({ key, icon, weight }) => (
+              <View key={key} style={styles.sourceRow}>
+                <Ionicons name={icon} size={18} color={COLORS.primary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.thresholdLabel}>{t(`systemSettings.source.${key}`)}</Text>
+                  <Text style={styles.hint}>{t(`systemSettings.source.${key}Desc`)}</Text>
                 </View>
-                {i < all.length - 1 && <View style={styles.divider} />}
-              </React.Fragment>
+                <Text style={styles.thresholdValue}>{weight}%</Text>
+              </View>
             ))}
+
+            <View style={styles.divider} />
+            <Text style={styles.subLabel}>{t("systemSettings.riskLevels")}</Text>
+            {RISK_LEVELS.map(({ key, color, range }) => (
+              <View key={key} style={styles.levelRow}>
+                <View style={[styles.dot, { backgroundColor: color }]} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.thresholdLabel}>{t(`systemSettings.level.${key}`)}</Text>
+                  <Text style={styles.hint}>{t(`systemSettings.level.${key}Desc`)}</Text>
+                </View>
+                <Text style={styles.thresholdValue}>{range}</Text>
+              </View>
+            ))}
+
+            <View style={styles.divider} />
+            <View style={styles.ruleRow}>
+              <Ionicons name="flame-outline" size={16} color={COLORS.amber} />
+              <Text style={styles.ruleText}>{t("systemSettings.flameRule")}</Text>
+            </View>
+            <View style={styles.ruleRow}>
+              <Ionicons name="videocam-off-outline" size={16} color={COLORS.text2} />
+              <Text style={styles.ruleText}>
+                {t("systemSettings.sensorOnlyRule", {
+                  flame: SENSOR_ONLY_WEIGHTS.flame,
+                  anomaly: SENSOR_ONLY_WEIGHTS.anomaly,
+                })}
+              </Text>
+            </View>
           </View>
           <View style={styles.noteRow}>
-            <Ionicons name="lock-closed-outline" size={14} color={COLORS.text3} />
-            <Text style={styles.noteText}>{t("systemSettings.adminOnly")}</Text>
+            <Ionicons name="hardware-chip-outline" size={14} color={COLORS.text3} />
+            <Text style={styles.noteText}>{t("systemSettings.engineNote")}</Text>
           </View>
         </View>
 
@@ -487,6 +526,12 @@ const styles = StyleSheet.create({
   },
   thresholdLabel: { flex: 1, fontSize: 14, color: COLORS.text },
   thresholdValue: { fontSize: 14, fontWeight: "600", color: COLORS.text2 },
+  engineIntro: { fontSize: 13, lineHeight: 19, color: COLORS.text2, marginBottom: SPACING.sm },
+  sourceRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8 },
+  subLabel: { fontSize: 12, fontWeight: "700", color: COLORS.text3, marginTop: SPACING.sm, marginBottom: 2 },
+  levelRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 6 },
+  ruleRow: { flexDirection: "row", alignItems: "flex-start", gap: 8, paddingTop: SPACING.sm },
+  ruleText: { flex: 1, fontSize: 13, lineHeight: 19, color: COLORS.text2 },
   noteRow: {
     flexDirection: "row",
     alignItems: "flex-start",

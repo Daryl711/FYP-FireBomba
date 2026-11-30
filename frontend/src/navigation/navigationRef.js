@@ -10,6 +10,11 @@ const canReachMain = () =>
   navigationRef.isReady() &&
   (navigationRef.getRootState()?.routeNames ?? []).includes("Main");
 
+// Name of the innermost focused screen (e.g. "HomeMain"), or null before the
+// container is ready.
+export const currentRouteName = () =>
+  navigationRef.isReady() ? navigationRef.getCurrentRoute()?.name ?? null : null;
+
 // Navigate to a screen inside the signed-in tabs. If they are not mounted yet,
 // waits for the next navigation state change and tries again.
 export function navigateInMain(params) {

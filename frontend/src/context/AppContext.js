@@ -896,9 +896,32 @@ const translations = {
       cameraOff: "Camera off",
       pumpOn: "Pump running",
       pumpOff: "Pump off",
-      thresholds: "Alarm Thresholds",
-      anyFlame: "Any flame",
-      adminOnly: "Only an administrator can change these thresholds.",
+      riskEngine: "Fire Risk Engine",
+      riskEngineIntro:
+        "Each room gets a risk score from 0 to 100 that combines three sources. It is recalculated every 5 seconds, and immediately when the flame sensor changes.",
+      source: {
+        camera: "Camera AI",
+        cameraDesc: "Fire or smoke seen by the camera",
+        flame: "Flame sensor",
+        flameDesc: "Infrared flame detector",
+        anomaly: "Sensor anomaly",
+        anomalyDesc: "Unusual temperature, humidity, smoke or gas readings",
+      },
+      riskLevels: "Risk levels",
+      level: {
+        normal: "Normal",
+        normalDesc: "No action",
+        warning: "Warning",
+        warningDesc: "Shown on the room, no alarm",
+        critical: "Critical",
+        criticalDesc: "Alarm sounds and a fire alert is sent",
+      },
+      flameRule:
+        "A flame reading alone only raises a Warning. The infrared sensor can react to bright light, so the camera or the other sensors must agree before the alarm sounds.",
+      sensorOnlyRule:
+        "If the camera is disconnected, the score uses only the flame sensor ({{flame}}%) and sensor anomaly ({{anomaly}}%).",
+      engineNote:
+        "Runs on each room's Raspberry Pi, so the alarm works even without internet. These settings can't be changed in the app.",
       about: "About",
       appVersion: "App version",
     },
@@ -940,10 +963,13 @@ const translations = {
         bell: { name: "Fire Bell", desc: "Fast ringing bell" },
       },
       triggers: "What Triggers an Alarm",
-      triggerFlame: "Flame or fire detected",
-      triggerTemp: "Temperature at or above 60 °C",
-      triggerSmoke: "Smoke reading at or above 300",
-      triggerGas: "Gas reading at or above 500",
+      triggerCritical: "A room's fire risk reaches Critical (score above 75)",
+      triggerConfirm:
+        "Flame alone is not enough - the camera or other sensors must agree",
+      triggerOnce:
+        "One alert per fire - you are alerted again only if the risk drops and then turns Critical again",
+      triggerWarning:
+        "Warnings do not ring - they only show on the room's status",
       alwaysOn:
         "Fire alarms cannot be turned off - they are there to keep you safe.",
     },
@@ -1429,9 +1455,32 @@ const translations = {
       cameraOff: "Kamera mati",
       pumpOn: "Pam berjalan",
       pumpOff: "Pam mati",
-      thresholds: "Had Penggera",
-      anyFlame: "Sebarang api",
-      adminOnly: "Hanya pentadbir boleh menukar had ini.",
+      riskEngine: "Enjin Risiko Kebakaran",
+      riskEngineIntro:
+        "Setiap bilik mendapat skor risiko 0 hingga 100 yang menggabungkan tiga sumber. Ia dikira semula setiap 5 saat, dan serta-merta apabila sensor api berubah.",
+      source: {
+        camera: "AI Kamera",
+        cameraDesc: "Api atau asap yang dilihat oleh kamera",
+        flame: "Sensor api",
+        flameDesc: "Pengesan api inframerah",
+        anomaly: "Anomali sensor",
+        anomalyDesc: "Bacaan suhu, kelembapan, asap atau gas yang luar biasa",
+      },
+      riskLevels: "Tahap risiko",
+      level: {
+        normal: "Normal",
+        normalDesc: "Tiada tindakan",
+        warning: "Amaran",
+        warningDesc: "Dipaparkan pada bilik, tiada penggera",
+        critical: "Kritikal",
+        criticalDesc: "Penggera berbunyi dan amaran kebakaran dihantar",
+      },
+      flameRule:
+        "Bacaan api sahaja hanya menaikkan Amaran. Sensor inframerah boleh bertindak balas terhadap cahaya terang, jadi kamera atau sensor lain mesti bersetuju sebelum penggera berbunyi.",
+      sensorOnlyRule:
+        "Jika kamera terputus, skor hanya menggunakan sensor api ({{flame}}%) dan anomali sensor ({{anomaly}}%).",
+      engineNote:
+        "Berjalan pada Raspberry Pi setiap bilik, jadi penggera berfungsi walaupun tanpa internet. Tetapan ini tidak boleh ditukar dalam aplikasi.",
       about: "Tentang",
       appVersion: "Versi aplikasi",
     },
@@ -1474,10 +1523,13 @@ const translations = {
         bell: { name: "Loceng Kebakaran", desc: "Loceng berdering laju" },
       },
       triggers: "Apa yang Mencetuskan Penggera",
-      triggerFlame: "Api atau kebakaran dikesan",
-      triggerTemp: "Suhu 60 °C atau lebih",
-      triggerSmoke: "Bacaan asap 300 atau lebih",
-      triggerGas: "Bacaan gas 500 atau lebih",
+      triggerCritical: "Risiko kebakaran bilik mencapai Kritikal (skor melebihi 75)",
+      triggerConfirm:
+        "Api sahaja tidak mencukupi - kamera atau sensor lain mesti bersetuju",
+      triggerOnce:
+        "Satu amaran bagi setiap kebakaran - anda dimaklumkan semula hanya jika risiko menurun dan kemudian menjadi Kritikal semula",
+      triggerWarning:
+        "Tahap Amaran tidak membunyikan penggera - ia hanya dipaparkan pada status bilik",
       alwaysOn:
         "Penggera kebakaran tidak boleh dimatikan - ia ada untuk keselamatan anda.",
     },

@@ -28,14 +28,15 @@ async function renderTour(rooms) {
   const Component = load("../src/components/TutorialOverlay.js", {
     react: React,
     "react-native": {
-      ...Object.fromEntries(["View", "Text", "Modal", "TouchableOpacity", "ScrollView"].map((key) => [key, key])),
-      StyleSheet: { create: (styles) => styles }, useWindowDimensions: () => ({ width: 390, height: 844 }),
+      ...Object.fromEntries(["View", "Text", "TouchableOpacity", "ScrollView"].map((key) => [key, key])),
+      BackHandler: { addEventListener: () => ({ remove() {} }) },
+      StyleSheet: { create: (styles) => styles, absoluteFillObject: {} }, useWindowDimensions: () => ({ width: 390, height: 844 }),
     },
     "react-native-svg": { __esModule: true, default: "Svg", Path: "Path" },
     "../../constants/theme": { COLORS: {}, RADIUS: {}, SHADOW: {} },
     "../context/AppContext": { useApp: () => context },
     "../services/api": { getRoomsByBilik: async () => rooms },
-    "../navigation/navigationRef": { navigateInMain: (target) => { navigations.push(target); return () => {}; } },
+    "../navigation/navigationRef": { navigateInMain: (target) => { navigations.push(target); return () => {}; }, currentRouteName: () => null },
     "./TutorialTarget": { useTutorialTargets: () => null },
     "./tutorialLayout": load("../src/components/tutorialLayout.js", {}),
   }).default;
@@ -78,5 +79,20 @@ test("room steps open an actual room and Skip closes the guide on Home", async (
   tour.press("tutorial.skip");
   assert.equal(tour.closed(), 1);
   assert.equal(tour.navigations.at(-1).params.screen, "HomeMain");
+  act(() => tour.renderer.unmount());
+});
+
+test("every navigation uses fresh params, so a replayed tour can return Home", async () => {
+  // React Navigation ignores nested params objects it has already applied.
+  const tour = await renderTour([]);
+  tour.press("tutorial.next");
+  tour.press("tutorial.skip");
+  const homes = tour.navigations.filter((n) => n.screen === "Home");
+  assert.ok(homes.length >= 2);
+  for (let i = 1; i < homes.length; i++) {
+    assert.notEqual(homes[i], homes[i - 1]);
+    assert.notEqual(homes[i].params, homes[i - 1].params);
+  }
+  assert.equal(homes.at(-1).params.pop, true, "go back to existing screens instead of stacking copies");
   act(() => tour.renderer.unmount());
 });

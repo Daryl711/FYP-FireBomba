@@ -20,12 +20,14 @@ import { ALARM_SOUNDS } from "../services/alarmSounds";
 
 const PREVIEW_MS = 4000;
 
-// Mirrors THRESHOLDS in backend/src/controller/alertController.js.
+// Fire alerts come only from the Pi's risk engine: the backend creates one
+// alert (and push) when a room turns Critical (backend/src/services/
+// criticalRiskAlerts.js). Keep in step with raspberry/risk_detection/engine.py.
 const TRIGGERS = [
-  { key: "triggerFlame", icon: "flame-outline" },
-  { key: "triggerTemp", icon: "thermometer-outline" },
-  { key: "triggerSmoke", icon: "cloud-outline" },
-  { key: "triggerGas", icon: "warning-outline" },
+  { key: "triggerCritical", icon: "alert-circle-outline" },
+  { key: "triggerConfirm", icon: "flame-outline" },
+  { key: "triggerOnce", icon: "notifications-outline" },
+  { key: "triggerWarning", icon: "eye-outline" },
 ];
 
 function StatusRow({ icon, title, ok, text, action }) {
