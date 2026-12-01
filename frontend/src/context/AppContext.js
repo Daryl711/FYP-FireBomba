@@ -62,6 +62,14 @@ const ALERT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 // to pick up read/cleared changes made on the user's other phones.
 const ALERT_FULL_RESYNC_MS = 5 * 60 * 1000;
 
+// Response-time testing only: set EXPO_PUBLIC_LATENCY_LOG=true in
+// frontend/.env to log each new alert as it is added to the app's list.
+// Compare addedAt with the Pi's MQTT log; delayMs is alert stored in
+// Supabase -> shown in the app (includes up to one 10-second poll).
+const LATENCY_LOG =
+  typeof process !== "undefined" &&
+  process.env.EXPO_PUBLIC_LATENCY_LOG === "true";
+
 const formatAlertTime = (timestamp) => {
   const diff = Math.max(0, Math.floor((Date.now() - new Date(timestamp).getTime()) / 1000));
   if (diff < 60) return `${diff}s ago`;
@@ -838,7 +846,7 @@ const translations = {
       preferences: "PREFERENCES",
       about: "ABOUT",
       rooms: "Rooms",
-      sensors: "Sensors",
+      sensors: "Rooms Online",
       alerts: "Alerts",
       signOut: "Sign Out",
       signOutTitle: "Sign Out",
@@ -1404,7 +1412,7 @@ const translations = {
       preferences: "KEUTAMAAN",
       about: "TENTANG",
       rooms: "Bilik",
-      sensors: "Sensor",
+      sensors: "Bilik dalam talian",
       alerts: "Amaran",
       signOut: "Log Keluar",
       signOutTitle: "Log Keluar",
@@ -2140,6 +2148,8 @@ export function AppProvider({ children }) {
   // full: true (pull-to-refresh) re-fetches the whole 7-day list.
   const fetchAlerts = async ({ full = false } = {}) => {
     const startedAt = Date.now();
+    // Set after the first successful load (even an empty one); reset on logout.
+    const wasLoaded = alertFullAtRef.current > 0;
     const incremental =
       !full &&
       alertSeqRef.current !== null &&
@@ -2159,6 +2169,12 @@ export function AppProvider({ children }) {
         alertSeqRef.current = item.seq;
       }
     }
+    // Alerts held before this fetch, so only newly added ones are logged.
+    // The first load after login (nothing held yet) is history, not news.
+    const heldIds =
+      LATENCY_LOG && wasLoaded
+        ? new Set(notificationsRef.current.map((item) => item.id))
+        : null;
     // A full fetch replaces the list (dropping alerts cleared elsewhere);
     // an incremental one adds to it, keeping local read/cleared changes.
     const visibleNotifications = mergeAlerts(
@@ -2166,6 +2182,21 @@ export function AppProvider({ children }) {
       incoming,
     );
     notificationsRef.current = visibleNotifications;
+    if (heldIds) {
+      const addedAt = Date.now();
+      for (const item of incoming) {
+        if (heldIds.has(item.id)) continue;
+        const createdAt = Date.parse(item.timestamp);
+        console.info("[latency] alert added", JSON.stringify({
+          alertId: item.id,
+          roomId: item.roomId,
+          title: item.warningTitle,
+          createdAt: item.timestamp ?? null,
+          addedAt: new Date(addedAt).toISOString(),
+          delayMs: Number.isFinite(createdAt) ? addedAt - createdAt : null,
+        }));
+      }
+    }
     const newUnreadCount = visibleNotifications.filter((a) => a.unread).length;
     if (newUnreadCount > prevUnreadRef.current && soundRef.current) {
       soundRef.current

@@ -206,21 +206,27 @@ serial line, about 100–200 ms). State it as a fixed estimate in the report.
 Trials marked `sensor` were set off by the Uno's own thresholds; leave them out
 when timing the risk engine.
 
-**Flame → phone (app open only).** Set `EXPO_PUBLIC_LATENCY_LOG=true` in
-`frontend/.env` and restart the app. Each fire push that reaches the open app
-logs a line like:
+**Flame → app (app open only).** Set `EXPO_PUBLIC_LATENCY_LOG=true` in
+`frontend/.env` and restart the app. Each new alert added to the app's alert
+list logs a line like:
 
 ```text
-[latency] fire push {"roomId":1,"receivedAt":"2026-11-28T10:00:03.120Z","deliveryMs":850}
+[latency] alert added {"alertId":42,"roomId":1,"title":"Critical Fire Risk","createdAt":"2026-11-28T10:00:02.300Z","addedAt":"2026-11-28T10:00:07.120Z","delayMs":4820}
 ```
 
-`deliveryMs` is backend → phone (from the push's `sentAt`). Flame → phone is
-`receivedAt` minus the flame line's time in `alarm_run.log`. The Pi and the
-phone each set their clock from the network, so expect an error of up to about
-a second; check the Pi with `timedatectl`. With Expo Go the line appears in the
-Metro terminal; with an APK use `adb logcat | grep latency`. With the app in the
-background or closed, Android shows the notification without running app code,
-so those states are not measured.
+`delayMs` is alert stored in Supabase → shown in the app. The app polls every
+10 seconds, so it includes up to one poll interval. Flame → app is `addedAt`
+minus the flame line's time in `alarm_run.log`. The Pi and the phone each set
+their clock from the network, so expect an error of up to about a second;
+check the Pi with `timedatectl`. Alerts already there when you log in are not
+logged.
+
+With Expo Go the line appears in the Metro terminal (the one running
+`npx expo start`). An EAS-built APK does not get `frontend/.env` (it is
+gitignored), so set `EXPO_PUBLIC_LATENCY_LOG` in the build profile's `env` in
+`eas.json`, then read it with `adb logcat | Select-String latency`
+(PowerShell) or `adb logcat | grep latency`. With the app in the background
+or closed it does not poll, so those states are not measured.
 
 **Procedure.**
 
