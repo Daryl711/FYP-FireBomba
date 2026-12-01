@@ -199,7 +199,7 @@ export default function HomeScreen() {
               <Text style={[styles.statusVal, { color: COLORS.blue }]}>
                 {systemStatus.roomsOnline ?? "-"}/{systemStatus.roomsTotal ?? "-"}
               </Text>
-              <Text style={styles.statusLbl}>{t("home.sensorsOnline")}</Text>
+              <Text style={styles.statusLbl}>{t("home.roomsOnline")}</Text>
             </View>
             <View style={styles.statusItem}>
               <Text style={[styles.statusVal, { color: COLORS.green }]}>

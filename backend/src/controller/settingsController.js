@@ -8,7 +8,7 @@ const { client: mqttClient } = require("../services/mqttService");
 const AuditLog = require("../models/auditLog");
 const Avatar = require("../models/Avatar");
 const PushToken = require("../models/PushToken");
-const { sendTestAlarm, isAlarmSound } = require("../services/pushService");
+const { sendTestAlarm, isAlarmSound, isAppProject } = require("../services/pushService");
 
 // Use the explicitly selected room, rather than auth middleware's fallback.
 const cameraRoomForRequest = async (req, res) => {
@@ -129,9 +129,15 @@ exports.updateAvatar = async (req, res) => {
 
 exports.savePushToken = async (req, res) => {
   try {
-    const { pushToken, platform, alarmSound } = req.body || {};
+    const { pushToken, platform, alarmSound, projectId } = req.body || {};
     if (typeof pushToken !== "string" || !pushToken.startsWith("ExponentPushToken[")) {
       return res.status(400).json({ error: "A valid Expo push token is required" });
+    }
+    // Only the APK's Expo project: a token from any other project makes Expo
+    // reject every alarm it is batched with. Builds from before projectId was
+    // sent are still accepted; pushService drops them if they are foreign.
+    if (projectId != null && !isAppProject(projectId)) {
+      return res.status(400).json({ error: "Push token is for a different Expo project" });
     }
     if (alarmSound != null && !isAlarmSound(alarmSound)) {
       return res.status(400).json({ error: "Unknown alarm sound" });

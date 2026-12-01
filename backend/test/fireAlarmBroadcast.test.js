@@ -203,3 +203,57 @@ test("older push-token schemas retain the default alarm fallback", async () => {
   assert.deepEqual(plain(await PushToken.getTokensForUsers(["user"])), [{ token: "device", alarmSound: null }]);
   assert.deepEqual(columns, ["token, alarm_sound", "token"]);
 });
+
+// ---------- One Expo project ----------
+// Expo rejects a request that mixes tokens from different projects. Tokens
+// from other projects (old builds, another account's Expo Go) are dropped and
+// deleted, and the APK's devices still ring.
+
+function mixedProjectPush(details) {
+  const requests = [];
+  const deleted = [];
+  const PushToken = {
+    getTokensForUsers: async () => [
+      { token: "apk-phone", alarmSound: null },
+      { token: "old-build", alarmSound: null },
+    ],
+    deleteTokens: async (tokens) => { deleted.push(...tokens); },
+  };
+  const push = load("../src/services/pushService.js", { "../models/PushToken": PushToken }, {
+    console: { error() {}, warn() {} },
+    fetch: async (_url, options) => {
+      const messages = JSON.parse(options.body);
+      requests.push(messages.map((m) => m.to));
+      if (messages.length > 1) {
+        return { ok: false, json: async () => ({ errors: [{ code: "PUSH_TOO_MANY_EXPERIENCE_IDS", details }] }) };
+      }
+      return { ok: true, json: async () => ({ data: messages.map(() => ({ status: "ok" })) }) };
+    },
+  });
+  return { push, requests, deleted };
+}
+
+test("tokens from another Expo project are removed and the APK's devices still ring", async () => {
+  const p = mixedProjectPush({
+    "@jonathanyeo0728/FireBomba": ["apk-phone"],
+    "@someone-else/FireBomba": ["old-build"],
+  });
+  await p.push.sendFireAlarm(["user"], { title: "t", body: "b" });
+  assert.deepEqual(plain(p.requests), [["apk-phone", "old-build"], ["apk-phone"]]);
+  assert.deepEqual(plain(p.deleted), ["old-build"]);
+});
+
+test("no token is deleted when none of the rejected projects is the app's", async () => {
+  const p = mixedProjectPush({ "@a/One": ["apk-phone"], "@b/Two": ["old-build"] });
+  await p.push.sendFireAlarm(["user"], { title: "t", body: "b" });
+  assert.equal(p.requests.length, 1);
+  assert.deepEqual(plain(p.deleted), []);
+});
+
+test("the app's project is recognised by id or by owner/slug", () => {
+  const { push } = mixedProjectPush({});
+  assert.ok(push.isAppProject("4222c09a-001a-4ecb-8e57-a7ba4eac1f3e"));
+  assert.ok(push.isAppProject("@jonathanyeo0728/FireBomba"));
+  assert.ok(!push.isAppProject("@someone-else/FireBomba"));
+  assert.ok(!push.isAppProject(undefined));
+});

@@ -758,11 +758,13 @@ export async function resetPassword(resetToken, newPassword) {
 
 // Expo push token for fire alarms while the app is closed.
 // alarmSound is the tone this device rings with (an id from alarmSounds.js).
-export async function registerPushToken(pushToken, platform, alarmSound) {
+// projectId is the EAS project the token was issued for; the backend refuses
+// tokens from any project other than the APK's.
+export async function registerPushToken(pushToken, platform, alarmSound, projectId) {
   try {
     const response = await authFetch(`${API_ROOT}/settings/push-token`, {
       method: "PUT",
-      body: JSON.stringify({ pushToken, platform, alarmSound }),
+      body: JSON.stringify({ pushToken, platform, alarmSound, projectId }),
     });
     return await safeParseResponse(response);
   } catch (error) {

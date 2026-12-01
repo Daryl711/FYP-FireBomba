@@ -45,6 +45,7 @@ import { subscribeToNetwork } from "../services/network";
 import {
   registerForPushNotifications,
   addNotificationTapListener,
+  getPushProjectId,
 } from "../services/notifications";
 import {
   DEFAULT_ALARM_SOUND,
@@ -747,7 +748,7 @@ const translations = {
       systemStatus: "System Status",
       allOperational: "All Systems Operational",
       warningDetected: "Warning Detected",
-      sensorsOnline: "Sensors Online",
+      roomsOnline: "Rooms Online",
       camerasOn: "Cameras On",
       fireEvents: "Fire Events (30d)",
       realtimeUnavailable: "Realtime API unavailable: {{error}}",
@@ -817,6 +818,13 @@ const translations = {
       activateConfirm:
         "Are you sure you want to activate the water pump in {{room}}?",
       activate: "Activate",
+      deactivateTitle: "Deactivate Water Pump",
+      deactivateConfirm:
+        "Are you sure you want to deactivate the water pump in {{room}}?",
+      deactivate: "Deactivate",
+      pumpTimeoutTitle: "No Response From Pump",
+      pumpTimeoutMessage:
+        "The water pump did not confirm the command. Please check the device and try again.",
       pumpFailedTitle: "Water Pump Malfunction",
       pumpFailedMessage:
         "The water pump may not be operating correctly. Please contact the admin for assistance.",
@@ -1218,7 +1226,7 @@ const translations = {
         },
         systemStatus: {
           title: "System status",
-          desc: "Check online sensors, cameras, and recent fire events.",
+          desc: "Check which rooms are online, cameras, and recent fire events.",
         },
         recentAlerts: {
           title: "Recent alerts",
@@ -1303,7 +1311,7 @@ const translations = {
       systemStatus: "Status Sistem",
       allOperational: "Semua Sistem Beroperasi",
       warningDetected: "Amaran Dikesan",
-      sensorsOnline: "Sensor Dalam Talian",
+      roomsOnline: "Bilik Dalam Talian",
       camerasOn: "Kamera Aktif",
       loading: "Memuatkan...",
       loadError: "Tidak dapat memuatkan bilik anda.",
@@ -1376,6 +1384,13 @@ const translations = {
       activateConfirm:
         "Adakah anda pasti mahu mengaktifkan pam air di {{room}}?",
       activate: "Aktifkan",
+      deactivateTitle: "Nyahaktifkan Pam Air",
+      deactivateConfirm:
+        "Adakah anda pasti mahu menyahaktifkan pam air di {{room}}?",
+      deactivate: "Nyahaktifkan",
+      pumpTimeoutTitle: "Tiada Respons Daripada Pam",
+      pumpTimeoutMessage:
+        "Pam air tidak mengesahkan arahan. Sila semak peranti dan cuba lagi.",
       pumpFailedTitle: "Kerosakan Pam Air",
       pumpFailedMessage:
         "Pam air mungkin tidak berfungsi dengan baik. Sila menghubungi admin untuk bantuan lebih lanjut.",
@@ -1726,7 +1741,7 @@ const translations = {
         },
         systemStatus: {
           title: "Status sistem",
-          desc: "Semak sensor dalam talian, kamera dan kejadian kebakaran terkini.",
+          desc: "Semak bilik dalam talian, kamera dan kejadian kebakaran terkini.",
         },
         recentAlerts: {
           title: "Amaran terkini",
@@ -2176,6 +2191,7 @@ export function AppProvider({ children }) {
       pushToken,
       Platform.OS,
       alarmSoundRef.current,
+      getPushProjectId(),
     );
     if (result?.error) console.warn("Push token not saved:", result.error);
     setPushRegistered(!result?.error);

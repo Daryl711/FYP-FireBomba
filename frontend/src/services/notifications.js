@@ -62,6 +62,12 @@ const ensureFireChannels = async () => {
   }
 };
 
+// The EAS project push tokens are issued for (app.json extra.eas.projectId).
+// The backend only accepts the APK's project, because Expo refuses a batch
+// that mixes tokens from different projects.
+export const getPushProjectId = () =>
+  Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId ?? null;
+
 // Asks for permission and returns this device's Expo push token, or null
 // when push is unavailable (simulator, permission denied, no EAS project id).
 export const registerForPushNotifications = async () => {
@@ -79,9 +85,7 @@ export const registerForPushNotifications = async () => {
     }
     if (status !== "granted") return null;
 
-    const projectId =
-      Constants.expoConfig?.extra?.eas?.projectId ??
-      Constants.easConfig?.projectId;
+    const projectId = getPushProjectId();
     if (!projectId) {
       console.warn(
         "Push notifications disabled: no EAS projectId. Run `npx eas init` in frontend/.",

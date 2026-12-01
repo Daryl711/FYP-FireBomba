@@ -12,9 +12,41 @@ const ALARM_SOUNDS = {
 };
 const DEFAULT_ALARM_SOUND = "classic";
 
+// The one Expo project pushes go to: the APK build (frontend/app.json,
+// owner/slug and extra.eas.projectId). Expo rejects a whole request that
+// mixes tokens from different projects (PUSH_TOO_MANY_EXPERIENCE_IDS), so a
+// single token from an old build or another account's Expo Go would
+// otherwise silence every phone.
+const APP_PROJECT_ID = process.env.EXPO_PROJECT_ID || "4222c09a-001a-4ecb-8e57-a7ba4eac1f3e";
+const APP_EXPERIENCE_ID = process.env.EXPO_EXPERIENCE_ID || "@jonathanyeo0728/FireBomba";
+const isAppProject = (id) =>
+  typeof id === "string" &&
+  [APP_PROJECT_ID, APP_EXPERIENCE_ID].some((own) => own.toLowerCase() === id.toLowerCase());
+exports.isAppProject = isAppProject;
+
 const alarmSoundFor = (id) => ALARM_SOUNDS[id] ?? ALARM_SOUNDS[DEFAULT_ALARM_SOUND];
 exports.isAlarmSound = (id) => Object.prototype.hasOwnProperty.call(ALARM_SOUNDS, id);
 const BATCH_SIZE = 100; // Expo's per-request limit
+
+// From a PUSH_TOO_MANY_EXPERIENCE_IDS rejection ({ details: { <project>:
+// [tokens] } }), the tokens that belong to other projects. Null when the
+// rejection is something else, or when none of its projects is ours - then
+// the configured project is probably wrong and no token is thrown away.
+const foreignTokens = (result) => {
+  const error = result?.errors?.find((e) => e?.code === "PUSH_TOO_MANY_EXPERIENCE_IDS");
+  const details = error?.details;
+  if (!details || typeof details !== "object") return null;
+  const projects = Object.keys(details);
+  if (!projects.some(isAppProject)) {
+    console.error("Expo push: no token is for this app's project", APP_EXPERIENCE_ID, "- got", projects);
+    return null;
+  }
+  return new Set(
+    projects
+      .filter((project) => !isAppProject(project))
+      .flatMap((project) => (Array.isArray(details[project]) ? details[project] : [])),
+  );
+};
 
 const chunk = (items, size) => {
   const chunks = [];
@@ -37,7 +69,7 @@ const sendAlarmToTokens = async (devices, { title, body, data = {} }) => {
   const deadTokens = [];
   const sentAt = Date.now();
 
-  for (const batch of chunk(devices, BATCH_SIZE)) {
+  const send = async (batch) => {
     const messages = batch.map(({ token, alarmSound }) => ({
       to: token,
       title,
@@ -51,13 +83,27 @@ const sendAlarmToTokens = async (devices, { title, body, data = {} }) => {
       interruptionLevel: "time-sensitive",
       ttl: 60 * 10,
     }));
-
     const response = await fetch(EXPO_PUSH_URL, {
       method: "POST",
       headers,
       body: JSON.stringify(messages),
     });
-    const result = await response.json().catch(() => null);
+    return { response, result: await response.json().catch(() => null) };
+  };
+
+  for (let batch of chunk(devices, BATCH_SIZE)) {
+    let { response, result } = await send(batch);
+
+    // Tokens from another Expo project block the whole batch: drop them
+    // (deleted below, so later alarms go out first time) and resend the rest.
+    const foreign = foreignTokens(result);
+    if (foreign) {
+      console.warn(`Expo push: removing ${foreign.size} token(s) from other Expo projects`);
+      deadTokens.push(...foreign);
+      batch = batch.filter(({ token }) => !foreign.has(token));
+      if (batch.length === 0) continue;
+      ({ response, result } = await send(batch));
+    }
 
     if (!response.ok || !Array.isArray(result?.data)) {
       console.error("Expo push failed:", response.status, result);

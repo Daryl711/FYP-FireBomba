@@ -348,6 +348,9 @@ These were already in the project and use the same sandbox-and-fakes approach.
 | | push failures preserve each user's in-app fire notification | If a push fails, the in-app alert is still saved. |
 | | no warnings never create notifications or pushes | No warning means nothing is sent. |
 | | older push-token schemas retain the default alarm fallback | Old phones without a chosen sound get the default alarm. |
+| | tokens from another Expo project are removed and the APK's devices still ring | A token from an old build or another account no longer blocks the whole alarm. It is deleted, and the rest are sent again. |
+| | no token is deleted when none of the rejected projects is the app's | A wrong project setting can't wipe every device's token. |
+| | the app's project is recognised by id or by owner/slug | Both forms of the APK's project name are accepted. |
 | `riskStatusStream.test.js` | streams scaled scores and preserves flame override severity per room | Risk scores stream per room, and flame detection keeps its severity. |
 | | replays a fresh result and rejects malformed, stale and out-of-order results | New viewers get the latest result. Bad or old results are dropped. |
 | | cloud MQTT subscribes to risk and routes risk messages into SSE | MQTT risk messages reach the app's live stream. |

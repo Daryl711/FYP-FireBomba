@@ -305,81 +305,85 @@ export default function RoomDetailScreen({ route, navigation }) {
       second: "2-digit",
     });
 
-  const waitForPumpResult = async () => {
-    let networkError = false;
+  // Poll the backend until the device reports the outcome of the command,
+  // then always tell the user what happened (success, failure or no reply).
+  const waitForPumpResult = async (target) => {
     for (let attempt = 0; attempt < 10; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
 
-      try {
-        const data = await getPumpStatus(room.roomId);
-        const operationStatus = data?.operationStatus;
+      const data = await getPumpStatus(room.roomId);
+      if (data?.error) continue;
 
-        if (operationStatus?.status === "FAILED") {
-          setPumpActive(!pumpActive);
-          setLastUpdated(new Date());
-          Alert.alert(
-            t("roomDetail.pumpFailedTitle"),
-            t("roomDetail.pumpFailedMessage"),
-          );
-          return;
-        }
+      const operationStatus = data?.operationStatus;
 
-        if (operationStatus?.status === "SUCCEEDED") {
-          if (data.waterPumpStatus) {
-            Alert.alert(
-              t("roomDetail.pumpSuccessActivatedTitle"),
-              t("roomDetail.pumpSuccessActivatedMessage"),
-            );
-          } else {
-            Alert.alert(
-              t("roomDetail.pumpSuccessDeactivatedTitle"),
-              t("roomDetail.pumpSuccessDeactivatedMessage"),
-            );
-          }
-
-          return;
-        }
-      } catch (error) {
-        console.error(`Pump status attempt ${attempt + 1} failed:`, error);
-        networkError = true;
-      }
-
-      if (networkError) {
-        setPumpActive(!pumpActive);
+      if (operationStatus?.status === "FAILED") {
+        setPumpActive(Boolean(data.waterPumpStatus));
         setLastUpdated(new Date());
         Alert.alert(
-          "Connection Error",
-          "Unable to communicate with the server. Please check your internet connection.",
+          t("roomDetail.pumpFailedTitle"),
+          t("roomDetail.pumpFailedMessage"),
         );
+        return;
+      }
+
+      if (operationStatus?.status === "SUCCEEDED") {
+        setPumpActive(Boolean(data.waterPumpStatus));
+        setLastUpdated(new Date());
+        if (data.waterPumpStatus) {
+          Alert.alert(
+            t("roomDetail.pumpSuccessActivatedTitle"),
+            t("roomDetail.pumpSuccessActivatedMessage"),
+          );
+        } else {
+          Alert.alert(
+            t("roomDetail.pumpSuccessDeactivatedTitle"),
+            t("roomDetail.pumpSuccessDeactivatedMessage"),
+          );
+        }
+        return;
       }
     }
+
+    // No confirmation from the device within 10 seconds.
+    const latest = await getPumpStatus(room.roomId);
+    setPumpActive(latest?.error ? !target : Boolean(latest.waterPumpStatus));
+    setLastUpdated(new Date());
+    Alert.alert(
+      t("roomDetail.pumpTimeoutTitle"),
+      t("roomDetail.pumpTimeoutMessage"),
+    );
   };
 
-  const handlePumpToggle = async () => {
-    if (!pumpActive) {
+  const sendPumpCommand = async (target) => {
+    const result = await controlWaterPumpStatus(room.roomId, target ? 1 : 0);
+    if (result?.error || result?.message === "Invalid water pump operation!") {
       Alert.alert(
-        t("roomDetail.activateTitle"),
-        t("roomDetail.activateConfirm", { room: name }),
-        [
-          { text: t("common.cancel"), style: "cancel" },
-          {
-            text: t("roomDetail.activate"),
-            style: "destructive",
-            onPress: async () => {
-              await controlWaterPumpStatus(room.roomId, 1);
-              setPumpActive(true);
-              setLastUpdated(new Date());
-              await waitForPumpResult();
-            },
-          },
-        ],
+        t("roomDetail.pumpFailedTitle"),
+        result?.error || result?.message,
       );
-    } else {
-      await controlWaterPumpStatus(room.roomId, 0);
-      setPumpActive(false);
-      setLastUpdated(new Date());
-      await waitForPumpResult();
+      return;
     }
+    setPumpActive(target);
+    setLastUpdated(new Date());
+    await waitForPumpResult(target);
+  };
+
+  const handlePumpToggle = () => {
+    const target = !pumpActive;
+    Alert.alert(
+      target ? t("roomDetail.activateTitle") : t("roomDetail.deactivateTitle"),
+      target
+        ? t("roomDetail.activateConfirm", { room: name })
+        : t("roomDetail.deactivateConfirm", { room: name }),
+      [
+        { text: t("common.cancel"), style: "cancel" },
+        {
+          text: target ? t("roomDetail.activate") : t("roomDetail.deactivate"),
+          style: "destructive",
+          onPress: () => sendPumpCommand(target),
+        },
+      ],
+    );
   };
 
   const tempPct = Math.min(

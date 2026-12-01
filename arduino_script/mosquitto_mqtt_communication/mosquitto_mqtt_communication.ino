@@ -229,14 +229,19 @@ void loop() {
 
         String pumpPayload = "{";
 
+        // ON and OFF are both successful state changes reported by the Uno.
         if (pumpState == "ON") {
           pumpPayload += "\"status\":\"SUCCEEDED\",";
           pumpPayload += "\"state\": 1";
 
+        }else if (pumpState == "OFF") {
+          pumpPayload += "\"status\":\"SUCCEEDED\",";
+          pumpPayload += "\"state\": 0";
+
         }else{
           pumpPayload += "\"status\":\"FAILED\",";
           pumpPayload += "\"state\": 0";
-        } 
+        }
 
         pumpPayload += "}";
 
